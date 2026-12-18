@@ -10,7 +10,7 @@ programs** while they run:
 | Model | What it starts |
 |---|---|
 | OWP HAND-FIM (`fimserve`) | `python` (the OWP mapping scripts), `git` (to fetch them), `aws` (HAND data) |
-| ARC-Curve2Flood (`nencarta`) | the `flood-mapping` command, and `python -c` for input validation |
+| ARC-Curve2Flood (`nencarta`) | Python workers that call NenCarta's batch and configuration APIs |
 
 A single frozen executable (PyInstaller) cannot do that: inside it, "python" is
 FIMsim itself. So the installers ship FIMsim's files plus a small package
@@ -34,7 +34,7 @@ the first line (`#!…/python`) of its scripts, and macOS cuts that line at the
 first space. Version 1.2.0 used `~/Library/Application Support/FIMsim` and every
 such script failed - `aws` included, so OWP HAND-FIM could not download its
 data. 1.2.1 uses `~/Library/FIMsim` (and removes the 1.2.0 folder after setting
-up). `smoke_test.py` now runs `aws`, `git` and `flood-mapping` and checks every
+up). `smoke_test.py` now runs `aws` and `git`, imports NenCarta's batch API, and checks every
 script's interpreter, and CI uses the real default location.
 
 ## Layout
@@ -42,7 +42,7 @@ script's interpreter, and CI uses the real default location.
 ```
 installer/
   stage_payload.py      copies the files FIMsim needs at run time (shared by both installers)
-  smoke_test.py         self-check: core.deps, git/aws/flood-mapping, python subprocess, main window
+  smoke_test.py         self-check: core.deps, git/aws, NenCarta API, python subprocess, main window
   macos/
     build_app.sh        assembles FIMsim.app (and, with --dmg, FIMsim-mac.dmg)
     launcher.sh         becomes Contents/MacOS/FIMsim

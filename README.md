@@ -53,7 +53,7 @@ FIMsim connects to the following public data services. An internet connection is
 |---|---|---|
 | **[LISFLOOD-FP](https://zenodo.org/records/13121102)** | 2D raster-based | `.par` · `.bci` · `.bdy` · DEM and Manning ASCII grids |
 | **[TRITON](https://triton.ornl.gov/)** | 2D GPU-accelerated | `.cfg` · `.extbc` · `.hyg` · DEM and friction ASCII grids |
-| **ARC-Curve2Flood** | Rapid rating-curve flood mapping | NenCarta input package — configuration JSON · DEM · land-cover raster · Manning's n table · flowlines · streamflow |
+| **ARC-Curve2Flood** | Rapid rating-curve flood mapping | NenCarta Python API · DEM · land-cover raster · Manning's n table · flowlines · streamflow |
 | **OWP HAND-FIM** | HAND-based inundation mapping | Flood inundation maps generated directly from the AOI (HUC8 → NWM discharge → FIM) |
 
 **Get the models:** FIMsim writes the LISFLOOD-FP and TRITON input files; the

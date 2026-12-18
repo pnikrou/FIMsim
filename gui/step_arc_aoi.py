@@ -160,9 +160,7 @@ class StepArcAOIWidget(QWidget):
             # (<project>/<AOI>/), not the main project folder.
             if len(features) == 1:
                 self._ctx["project_dir"] = f0.folder_path
-            # Sensible default output paths for the NenCarta config step.
-            self._ctx.setdefault("nencarta_json_path",
-                                 str(arc_dir / f"{f0.name}.json"))
+            # Default output path for the NenCarta config step.
             self._ctx.setdefault("arc_output_dir",
                                  str(arc_dir / "output"))
 

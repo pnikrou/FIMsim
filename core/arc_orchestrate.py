@@ -755,7 +755,7 @@ def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
         streamflow_source=cfg.get("streamflow_source", "GEOGLOWS"),
         age_of_forecast_days=cfg.get("age_of_forecast_days", 7),
         geoglows_vpu=cfg.get("geoglows_vpu", feat_ctx.get("geoglows_vpu")),
-        # Read the key at the moment the JSON is written, not whenever the
+        # Read the key at the moment the API settings are built, not whenever the
         # Streamflow panel happened to look: a project saved before the key
         # existed still runs.
         nwm_api_key=(cfg.get("nwm_api_key")
@@ -765,6 +765,9 @@ def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
         specify_depths_for_bathy_mask=cfg.get("specify_depths_for_bathy_mask"),
         bathy_args=cfg.get("bathy_args"),
         floodmap_args=cfg.get("floodmap_args"),
+        arc_args=cfg.get("arc_args"),
+        curve2flood_args=cfg.get("curve2flood_args"),
+        fldpln_library_args=cfg.get("fldpln_library_args"),
         specified_bathyflow_field=cfg.get("specified_bathyflow_field"),
         specified_highflow_field=cfg.get("specified_highflow_field"),
         forensic_forecast_date=cfg.get("forensic_forecast_date"),
@@ -774,6 +777,13 @@ def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
         user_flow_files=(flow_files or None),
         mannings_text_file=_arc_manning_or_none(
             feat_ctx.get("arc_mannings_n_path"), log_fn),
+        reanalysis_file=cfg.get("reanalysis_file"),
+        lakes=cfg.get("lakes"),
+        ocean=cfg.get("ocean"),
+        dem_flattens_rivers=cfg.get("dem_flattens_rivers"),
+        area_km2_field=cfg.get("area_km2_field"),
+        area_m2_field=cfg.get("area_m2_field"),
+        strm_order_field=cfg.get("StrmOrder_Field"),
         bathy_use_banks=cfg.get("bathy_use_banks", False),
         disable_bathymetry=cfg.get("disable_bathymetry", False),
         use_power_laws_for_bathymetry=cfg.get("use_power_laws_for_bathymetry", False),
@@ -786,6 +796,8 @@ def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
         make_depth_maps=cfg.get("make_depth_maps", True),
         make_velocity_maps=cfg.get("make_velocity_maps", False),
         make_wse_maps=cfg.get("make_wse_maps", False),
+        overwrite=cfg.get("overwrite", True),
+        overwrite_floodmaps=cfg.get("overwrite_floodmaps", True),
         # Any further NenCarta key (e.g. the thalweg / burn-streams / FLDPLN
         # settings from its GUI) passes straight into the watershed entry.
         extra=cfg.get("extra"),
@@ -809,7 +821,7 @@ def _run_fallbacks(targets, cfgs, started, first_error, log_fn=print) -> None:
     kept in the AOI's context (``arc_settings_used``).  An AOI that no setting
     could map raises, so a failure is never passed off as success.
     """
-    from core.nencarta_run import (write_nencarta_json, run_flood_mapping,
+    from core.nencarta_run import (run_flood_mapping,
                                    clear_watershed_outputs, NenCartaError)
     failed = []
     for (cp, fc, name, folder), cfg in zip(targets, cfgs):
@@ -839,12 +851,10 @@ def _run_fallbacks(targets, cfgs, started, first_error, log_fn=print) -> None:
             except Exception as exc:
                 last_error = exc
                 continue
-            fb_json = str(Path(folder) / f"nencarta_fallback{n}.json")
-            write_nencarta_json(fb_json, [entry], log_fn=log_fn)
-            clear_watershed_outputs(fb_json, log_fn)      # drop the failed try's leftovers
+            clear_watershed_outputs([entry], log_fn)     # drop the failed try's leftovers
             t1 = time.time()
             try:
-                run_flood_mapping(fb_json, serial=True, log_fn=log_fn)
+                run_flood_mapping([entry], serial=True, log_fn=log_fn)
             except NenCartaError as exc:
                 last_error = exc
                 continue
@@ -862,14 +872,13 @@ def _run_fallbacks(targets, cfgs, started, first_error, log_fn=print) -> None:
 def run_arc_curve2flood_for_all_aois(ctx_path: str, ctx: dict,
                                      per_aoi_configs: list = None,
                                      run_cfg: dict = None, log_fn=print) -> dict:
-    """Write nencarta.json for every AOI and run NenCarta's flood-mapping CLI.
+    """Pass every AOI's settings to NenCarta's Python batch API.
 
     FIMsim does not call ARC or Curve2Flood itself — NenCarta is the authors'
-    orchestrator and drives both.  All AOIs go into ONE json as separate
-    ``watersheds`` entries, which is the batch form NenCarta is built for, and
-    it is run with --serial so its log lines stay interleaved in order.
+    orchestrator and drives both. All AOIs are passed together as watershed
+    dictionaries, with parallel=False as in the previous --serial invocation.
     """
-    from core.nencarta_run import (write_nencarta_json, validate_with_nencarta,
+    from core.nencarta_run import (validate_with_nencarta,
                                    run_flood_mapping, find_flood_maps,
                                    NenCartaError)
 
@@ -908,15 +917,15 @@ def run_arc_curve2flood_for_all_aois(ctx_path: str, ctx: dict,
     # Fail on a bad entry in milliseconds rather than mid-run.
     validate_with_nencarta(entries, log_fn=log_fn)
 
-    json_path = str(Path(ctx.get("project_dir", ".")) / "nencarta.json")
-    write_nencarta_json(json_path, entries, log_fn=log_fn)
-    ctx["nencarta_json"] = json_path
+    # Older saved projects may still point at the former CLI input file.
+    ctx.pop("nencarta_json", None)
+    ctx.pop("nencarta_json_path", None)
 
     log_fn(f"▶ NenCarta: {len(entries)} watershed(s) …")
     started = time.time()
     first_error = None
     try:
-        run_flood_mapping(json_path, serial=True, log_fn=log_fn)
+        run_flood_mapping(entries, serial=True, log_fn=log_fn)
     except NenCartaError as exc:
         first_error = exc
     _run_fallbacks(targets, cfgs, started, first_error, log_fn)

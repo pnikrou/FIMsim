@@ -1,14 +1,9 @@
 """Drive ARC + Curve2Flood through NenCarta — the authors' own orchestrator.
 
-FIMsim does NOT call ARC or Curve2Flood itself.  NenCarta
-(https://github.com/jlgutenson/nencarta) is what the tool's authors built to
-run them, so FIMsim's job is only to write the watershed JSON NenCarta expects
-and invoke its ``flood-mapping`` CLI:
-
-    flood-mapping json <file> --serial
-
-The JSON is ``{"watersheds": [ {...}, ... ]}`` with one entry per AOI.  Four
-keys are required (nencarta/main.py :: verify_required_keys)::
+FIMsim passes one settings dictionary per AOI to NenCarta's Python batch API,
+``process_many_watersheds``. The API runs in a separate Python process to keep
+the model environment and deterministic hash seed separate from the GUI.
+FIMsim supplies the required name, stream network, DEM folder and output folder::
 
     name, flowline, dem_dir, output_dir
 
@@ -20,9 +15,13 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import shutil
 import subprocess
 import sys
+from copy import deepcopy
+from functools import cache
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -56,11 +55,12 @@ ALL_MAPPERS = ["FloodSpreader"] + CURVE2FLOOD_MAPPERS
 
 FLOODMAP_MODES = ("forecast", "user")
 
-# NenCarta reads several of these with bathy_args["key"] — direct indexing, not
+# Older NenCarta reads several of these with bathy_args["key"] — direct indexing, not
 # .get() — so an empty dict dies with KeyError: 'X_Section_Dist' part-way into
 # the run.  These are NenCarta's OWN defaults, copied verbatim from the values
 # its GUI ships with (nencarta/gui_app.py), so a FIMsim run matches what a user
-# of their GUI would get.  Nothing here is invented.
+# of their GUI would get. Saved FIMsim projects still use this format; it is
+# translated to arc_args/curve2flood_args for current NenCarta at the boundary.
 DEFAULT_BATHY_ARGS = {
     "VDT_Database_NumIterations": 30,
     "Make_Output_GPKG": "True",
@@ -83,7 +83,7 @@ DEFAULT_BATHY_ARGS = {
 # also the exact values Follum Hydrologic Solutions' Joseph Gutenson gave us
 # by email on 2026-09-18 to fix ARC-Curve2Flood's under-prediction, sourced
 # from Table 7 of https://onlinelibrary.wiley.com/doi/abs/10.1111/1752-1688.12540).
-# Used only when use_power_laws_for_bathymetry is True.
+# Width values apply to all runs; depth values require the bathymetry switch.
 POWER_LAW_BATHY_DEFAULTS = {
     "coefficient_depth": 0.27,
     "exponent_depth": 0.21,
@@ -103,6 +103,120 @@ class NenCartaError(RuntimeError):
     """NenCarta could not be run, or reported a failure."""
 
 
+_MOVED_MODEL_KEYS = {
+    "arc_args": {
+        "bathy_use_banks": "Bathy_Use_Banks",
+        "find_banks_based_on_landcover": "FindBanksBasedOnLandCover",
+        "coefficient_depth": "coefficient_depth",
+        "exponent_depth": "exponent_depth",
+        "coefficient_width": "coefficient_width",
+        "exponent_width": "exponent_width",
+        "slope_low_percentile": "Slope_Low_Percentile",
+        "slope_high_percentile": "Slope_High_Percentile",
+        "create_reach_average_curve_file": "Reach_Average_Curve_File",
+        "standard_step": "Standard_Step",
+        "valley_sections": "Valley_Sections",
+        "valley_dir_widths": "Valley_Dir_Widths",
+        "valley_dir_dist": "Valley_Dir_Dist",
+        "drop_edge_sections": "Drop_Edge_Sections",
+        "edge_margin": "Edge_Margin",
+    },
+    "curve2flood_args": {
+        "flood_waterlc_and_strm_cells": "Flood_WaterLC_and_STRM_Cells",
+        "flood_bathy_mask": "Flood_Bathy_Mask",
+        "fldpln_min_flood_depth": "FLDPLN_Min_Flood_Depth",
+    },
+    "fldpln_library_args": {
+        "fldpln_dh": "dh",
+        "fldpln_min_depth": "fldmn",
+        "fldpln_max_depth": "fldmx",
+        "fldpln_spill_decay": "spill_decay",
+        "fldpln_max_cells_per_segment": "max_cells_per_segment",
+        "fldpln_keep_spilling": "iterative_spill",
+        "fldpln_solver": "solver",
+        "fldpln_parallel": "parallel",
+    },
+}
+_RETIRED_MODEL_ARGS = {"str_limit_val", "fs_adjust_flow_by_fraction", "x_section_dist"}
+
+
+def _merge_model_args(start: Dict, given: Dict) -> Dict:
+    """Merge model keys case-insensitively; preserve None to cancel defaults."""
+    result = dict(start)
+    for key, value in given.items():
+        for old in list(result):
+            if old.lower() == key.lower():
+                del result[old]
+        result[key] = value
+    return result
+
+
+def normalize_model_settings(watershed: Dict) -> Dict:
+    """Translate FIMsim's saved presets to NenCarta's current model arguments.
+
+    Keep the GUI/project format intact. Explicit new argument dictionaries win
+    over old settings, including when their keys use different capitalization.
+    """
+    w = deepcopy(watershed)
+    arc = {}
+    for key, value in (w.pop("bathy_args", None) or {}).items():
+        lower = key.lower()
+        if lower == "topwidthplausiblelimit":
+            if w.get("depth_mask_distance") is None and value is not None:
+                w["depth_mask_distance"] = float(value)
+        elif lower not in _RETIRED_MODEL_ARGS | {"make_output_gpkg", "tw_multfact"}:
+            arc[key] = value
+    curve = {key: value for key, value in (w.pop("floodmap_args", None) or {}).items()
+             if key.lower() not in _RETIRED_MODEL_ARGS}
+    groups = {"arc_args": arc, "curve2flood_args": curve, "fldpln_library_args": {}}
+
+    power_laws = w.pop("use_power_laws_for_bathymetry", None)
+    if power_laws:
+        for key, default in POWER_LAW_BATHY_DEFAULTS.items():
+            if w.get(key) is None:
+                w[key] = default
+    elif power_laws is False:
+        # The switch controls only depth. Width applies to every run. Explicit
+        # arc_args values can still override this saved switch.
+        for key in ("coefficient_depth", "exponent_depth"):
+            w.pop(key, None)
+
+    for group, moved in _MOVED_MODEL_KEYS.items():
+        for old, new in moved.items():
+            if old in w:
+                value = w.pop(old)
+                if value is not None:
+                    groups[group] = _merge_model_args(groups[group], {new: value})
+        explicit = w.pop(group, None) or {}
+        merged = _merge_model_args(groups[group], explicit)
+        if merged:
+            w[group] = merged
+    return w
+
+
+@cache
+def _uses_model_args() -> bool:
+    """Inspect the installed format without importing NenCarta/Qt into FIMsim."""
+    try:
+        defaults = distribution("nencarta").locate_file("nencarta/core/defaults.py")
+        return "MOVED_KEYS" in defaults.read_text(encoding="utf-8")
+    except (PackageNotFoundError, OSError):
+        return True
+
+
+def _prepare_watershed(watershed: Dict) -> Dict:
+    # Keep supporting the older libraries pinned by FIMsim's installer.
+    uses_model_args = _uses_model_args()
+    prepared = normalize_model_settings(watershed) if uses_model_args else deepcopy(watershed)
+    # Edge filtering is disabled for every FIMsim run, including saved presets
+    # and fallbacks that previously enabled it.
+    group = "arc_args" if uses_model_args else "bathy_args"
+    prepared[group] = _merge_model_args(prepared.get(group) or {}, {"Drop_Edge_Sections": False})
+    if "drop_edge_sections" in prepared:
+        prepared["drop_edge_sections"] = False
+    return prepared
+
+
 def _as_yyyymmdd(value) -> str:
     """NenCarta's forensic_forecast_date format, from anything date-like."""
     import datetime as _dt
@@ -117,18 +231,6 @@ def _as_yyyymmdd(value) -> str:
             continue
     raise NenCartaError(
         f"Could not read {value!r} as a date — NenCarta wants YYYYMMDD.")
-
-
-def flood_mapping_cli() -> Optional[str]:
-    """Absolute path to the ``flood-mapping`` CLI, or None when missing.
-
-    It is installed beside the interpreter running FIMsim, which is not
-    necessarily on PATH when the app is launched from a desktop shortcut.
-    """
-    beside = Path(sys.executable).parent / "flood-mapping"
-    if beside.exists():
-        return str(beside)
-    return shutil.which("flood-mapping")
 
 
 def arc_supports_power_laws() -> Optional[bool]:
@@ -171,8 +273,18 @@ def build_watershed(
     specified_bathyflow_field: Optional[str] = None,
     specified_highflow_field: Optional[str] = None,
     mannings_text_file: Optional[str] = None,
+    reanalysis_file: Optional[str] = None,
+    lakes: Optional[str] = None,
+    ocean: Optional[str] = None,
+    dem_flattens_rivers: Optional[str] = None,
+    area_km2_field: Optional[str] = None,
+    area_m2_field: Optional[str] = None,
+    strm_order_field: Optional[str] = None,
     bathy_args: Optional[Dict] = None,
     floodmap_args: Optional[Dict] = None,
+    arc_args: Optional[Dict] = None,
+    curve2flood_args: Optional[Dict] = None,
+    fldpln_library_args: Optional[Dict] = None,
     specify_depths_for_bathy_mask: Optional[List[float]] = None,
     dem_filter: str = "*",
     clean_dem: bool = False,
@@ -311,16 +423,16 @@ def build_watershed(
                     f"allowed: {', '.join(allowed)}.")
             w["forensic_forecast_hour"] = hour
 
-    # Power-law bankfull-regression bathymetry.  NenCarta validates (at run
-    # time, config setup) that ALL FOUR coefficients are present whenever this
-    # is True and raises otherwise — check it here instead so a typo shows up
-    # immediately rather than after NenCarta has already started the run.
+    # Width regression is required for every run, independently of depth.
+    for key, val in (("coefficient_width", coefficient_width),
+                     ("exponent_width", exponent_width)):
+        w[key] = float(val) if val is not None else POWER_LAW_BATHY_DEFAULTS[key]
+
+    # The current NenCarta format moves these values into arc_args.
     if use_power_laws_for_bathymetry:
         coeffs = {
             "coefficient_depth": coefficient_depth,
             "exponent_depth":    exponent_depth,
-            "coefficient_width": coefficient_width,
-            "exponent_width":    exponent_width,
         }
         w["use_power_laws_for_bathymetry"] = True
         for key, val in coeffs.items():
@@ -352,127 +464,116 @@ def build_watershed(
         w["mannings_text_file"] = os.path.normpath(str(mannings_text_file))
     if extra:
         w.update(extra)
-    return w
+    if dem_flattens_rivers is not None:
+        w["dem_flattens_rivers"] = dem_flattens_rivers
+    # Editable inputs override values held in older presets. A blank input
+    # removes the override so NenCarta applies its default.
+    for key, value in (("reanalysis_file", reanalysis_file),
+                       ("lakes", lakes),
+                       ("ocean", ocean),
+                       ("area_km2_field", area_km2_field),
+                       ("area_m2_field", area_m2_field),
+                       ("StrmOrder_Field", strm_order_field)):
+        if value is None:
+            continue
+        selected = str(value).strip()
+        if selected:
+            w[key] = selected
+        else:
+            w.pop(key, None)
+    for key, args in (("arc_args", arc_args), ("curve2flood_args", curve2flood_args),
+                      ("fldpln_library_args", fldpln_library_args)):
+        if args is not None:
+            w[key] = _merge_model_args(args, w.get(key) or {})
+    return _prepare_watershed(w)
 
 
 def write_nencarta_json(json_path, watersheds: List[Dict], log_fn=print) -> str:
-    """Write ``{"watersheds": [...]}`` and return the path."""
+    """Optional configuration export; FIMsim's API runner does not use this file."""
     if not watersheds:
         raise NenCartaError("No watersheds to write.")
     p = Path(json_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "w", encoding="utf-8") as fh:
-        json.dump({"watersheds": watersheds}, fh, indent=2)
+        json.dump({"watersheds": [_prepare_watershed(w) for w in watersheds]}, fh, indent=2)
     log_fn(f"Wrote NenCarta input: {p}  ({len(watersheds)} watershed(s))")
     return str(p)
 
 
-_VALIDATE_SNIPPET = """
-import json, sys
-from nencarta.main import (verify_required_keys, validate_user_floodmaps,
-                           normalize_mapper_name)
-ws = json.load(open(sys.argv[1]))["watersheds"]
-for w in ws:
-    verify_required_keys(w)
-    validate_user_floodmaps(w)
-    normalize_mapper_name(w.get("mapper"))
-print("OK %d" % len(ws))
-"""
+_API_WORKER = Path(__file__).with_name("nencarta_api_worker.py")
+
+
+def _api_command(mode: str) -> List[str]:
+    return [sys.executable, "-u", str(_API_WORKER), mode]
 
 
 def validate_with_nencarta(watersheds: List[Dict], log_fn=print) -> None:
-    """Run NenCarta's OWN validators over the entries before launching.
+    """Call NenCarta's own configuration validator before running its API.
 
-    Catches a bad JSON in milliseconds instead of after the CLI has started
-    processing.
-
-    This runs in a SUBPROCESS on purpose.  ``import nencarta.main`` pulls in
-    PyQt5 (via its gui_app), and FIMsim is PyQt6 — loading both into one
-    process is what makes Qt abort with "python quit unexpectedly".  A failure
-    to validate is never fatal here; the CLI run itself remains the real gate.
+    Validation keeps its existing process isolation and timeout. Settings go
+    over stdin rather than through a temporary configuration file.
     """
-    import tempfile
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-        json.dump({"watersheds": watersheds}, fh)
-        tmp = fh.name
+    payload = pickle.dumps([_prepare_watershed(w) for w in watersheds])
     env = dict(os.environ)
     env.pop("QT_API", None)
+    # Only validate settings in this subprocess. Compiling ARC/Curve2Flood's
+    # numerical kernels on import can exceed the pre-validation timeout.
+    env["NUMBA_DISABLE_JIT"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8:replace"
     try:
-        r = subprocess.run([sys.executable, "-c", _VALIDATE_SNIPPET, tmp],
-                           capture_output=True, text=True, timeout=120, env=env)
+        r = subprocess.run(_api_command("validate"), input=payload,
+                           capture_output=True, timeout=120, env=env)
     except Exception as exc:                       # pragma: no cover
         log_fn(f"(Skipping NenCarta pre-validation — {exc})")
         return
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
     if r.returncode == 0:
         log_fn(f"NenCarta accepted all {len(watersheds)} watershed entry(s).")
         return
-    detail = (r.stderr or r.stdout or "").strip().splitlines()
+    stderr = (r.stderr or b"").decode("utf-8", errors="replace")
+    stdout = (r.stdout or b"").decode("utf-8", errors="replace")
+    detail = (stderr or stdout).strip().splitlines()
     last = detail[-1] if detail else "unknown error"
-    if "ImportError" in (r.stderr or "") or "ModuleNotFoundError" in (r.stderr or ""):
-        # The validator snippet itself failed to load (the installed nencarta
-        # package's API moved on — e.g. verify_required_keys/
-        # validate_user_floodmaps/normalize_mapper_name no longer live in
-        # nencarta.main as of nencarta 0.3.0). That is a broken PRE-check, not
-        # a rejected watershed, so honour the docstring's stated contract
-        # ("a failure to validate is never fatal here") instead of aborting a
-        # run that the real CLI might accept just fine.
+    if "ImportError" in stderr or "ModuleNotFoundError" in stderr:
+        # A missing validator/dependency prevents this check from running;
+        # let the API report whether it can actually process the watershed.
         log_fn(f"(Skipping NenCarta pre-validation — validator import failed: {last})")
         return
     raise NenCartaError(
         "NenCarta rejected the watershed configuration: " + last)
 
 
-def _json_watersheds(json_path) -> List[Dict]:
-    try:
-        with open(json_path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except Exception:
-        return []
-    ws = data.get("watersheds", data) if isinstance(data, dict) else data
-    return [w for w in (ws if isinstance(ws, list) else [ws]) if isinstance(w, dict)]
-
-
-def _uses_thalweg_step(json_path) -> bool:
-    """True when any watershed in the JSON turns on NenCarta's thalweg mover."""
+def _uses_thalweg_step(watersheds: List[Dict]) -> bool:
+    """True when any watershed turns on NenCarta's thalweg mover."""
     return any(bool(w.get("move_stream_network_to_thalweg"))
-               for w in _json_watersheds(json_path))
+               for w in watersheds)
 
 
-def _wants_power_laws(json_path) -> bool:
+def _wants_power_laws(watersheds: List[Dict]) -> bool:
     """True when any watershed asks ARC to size the channel from the power laws."""
     return any(bool(w.get("use_power_laws_for_bathymetry"))
                and not w.get("disable_bathymetry")
-               for w in _json_watersheds(json_path))
+               for w in watersheds)
 
 
-def _run_flood_mapping_once(json_path, serial: bool = True, num_workers=None,
+def _run_flood_mapping_once(watersheds: List[Dict], serial: bool = True, num_workers=None,
                             log_fn=print, cwd=None) -> int:
-    """Run ``flood-mapping json <file>`` once and stream its output to the log.
-
-    Returns the exit code; raises NenCartaError when the CLI is missing or the
-    run fails, so a failure cannot be reported as success.
-    """
-    cli = flood_mapping_cli()
-    if not cli:
-        from core.deps import FIX_HINT
-        raise NenCartaError(
-            "The 'flood-mapping' command (NenCarta) was not found.\n" + FIX_HINT)
-
-    cmd = [cli, "json", str(json_path), "--serial" if serial else "--parallel"]
-    if not serial and num_workers:
-        cmd += ["--num_workers", str(int(num_workers))]
-    log_fn(f"Running NenCarta: {' '.join(cmd)}")
+    """Call the batch API once and stream its output to the GUI log."""
+    if not watersheds:
+        raise NenCartaError("No watersheds to run.")
+    configured = [_prepare_watershed(w) for w in watersheds]
+    # Match the overrides previously supplied by --serial / --parallel.
+    for watershed in configured:
+        watershed["parallel"] = not serial
+        if not serial and num_workers:
+            watershed["num_workers"] = int(num_workers)
+    payload = pickle.dumps(configured)
+    log_fn(f"Running NenCarta API: process_many_watersheds ({len(configured)} watershed(s))")
 
     env = dict(os.environ)
-    # NenCarta imports PyQt5 at module load; FIMsim is PyQt6.  Running it as a
-    # separate process keeps them apart, and this makes matplotlib inside that
-    # process bind to PyQt5 rather than fighting FIMsim's binding.
+    # Preserve the separate model environment, including compatibility with
+    # older NenCarta releases that import a different Qt binding.
     env.pop("QT_API", None)
+    env["PYTHONIOENCODING"] = "utf-8:replace"
     # FIMsim's DEM and HAND downloads limit GDAL's remote reads to raster files
     # (CPL_VSIL_CURL_ALLOWED_EXTENSIONS in core/dem.py and core/hand.py).  This
     # process would inherit that, and GDAL then treats every other remote file as
@@ -482,7 +583,7 @@ def _run_flood_mapping_once(json_path, serial: bool = True, num_workers=None,
     # its own package folder after the first successful download.  NenCarta runs
     # with GDAL's default here, as it does when its authors run it.
     env.pop("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", None)
-    if _uses_thalweg_step(json_path) and "PYTHONHASHSEED" not in env:
+    if _uses_thalweg_step(configured) and "PYTHONHASHSEED" not in env:
         # "Move stream network to thalweg" iterates sets whose order follows
         # Python's per-process string-hash seed.  Measured on one case: six runs
         # of identical inputs gave six different flood maps (and three crashed);
@@ -490,37 +591,50 @@ def _run_flood_mapping_once(json_path, serial: bool = True, num_workers=None,
         # repeatable without touching NenCarta's code.
         env["PYTHONHASHSEED"] = "0"
         log_fn("  (thalweg step on: PYTHONHASHSEED=0 so the run is repeatable)")
-    if _wants_power_laws(json_path) and arc_supports_power_laws() is False:
+    if _wants_power_laws(configured) and arc_supports_power_laws() is False:
         log_fn("  WARNING: the installed ARC predates power-law bathymetry "
                "(needs automated-rating-curve 67308c1 or newer), so the "
                "bankfull coefficients are ignored and results will differ from "
                "a NenCarta run on a current ARC.")
     try:
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, bufsize=1, cwd=str(cwd) if cwd else None, env=env)
+            _api_command("run"), stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+            cwd=str(cwd) if cwd else None, env=env)
     except OSError as exc:
-        raise NenCartaError(f"Could not start flood-mapping: {exc}") from exc
+        raise NenCartaError(f"Could not start the NenCarta API worker: {exc}") from exc
 
     reported = None
     etype = ""
-    for line in proc.stdout:
-        line = line.rstrip()
-        if line:
-            log_fn(f"  [nencarta] {line}")
-            # NenCarta catches its own pipeline errors, prints an "ErrorSnapshot"
-            # and exits 0.  Trusting the exit code alone reported such a run as
-            # "finished successfully" and went on to collect whatever maps were
-            # already in the folder.  Keep the first message it printed.
-            if "Exception type:" in line:
-                etype = line.split("Exception type:", 1)[1].strip()
-            if reported is None and "Exception message:" in line:
-                msg = line.split("Exception message:", 1)[1].strip()
-                reported = f"{etype}: {msg}" if etype else msg
-    code = proc.wait()
-    if code != 0:
-        raise NenCartaError(
-            f"NenCarta exited with code {code} — see the [nencarta] lines above.")
+    try:
+        try:
+            proc.stdin.buffer.write(payload)
+            proc.stdin.buffer.flush()
+        except BrokenPipeError:
+            pass  # Read the worker's error below, including an early import failure.
+        finally:
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line:
+                log_fn(f"  [nencarta] {line}")
+                # Older API versions print an ErrorSnapshot and return None.
+                # Preserve detection of those failures as well as False returns.
+                if "Exception type:" in line:
+                    etype = line.split("Exception type:", 1)[1].strip()
+                if reported is None and "Exception message:" in line:
+                    msg = line.split("Exception message:", 1)[1].strip()
+                    reported = f"{etype}: {msg}" if etype else msg
+        code = proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+        proc.stdout.close()
     if reported is not None:
         hint = ""
         if reported.startswith("KeyError: ''"):
@@ -528,8 +642,11 @@ def _run_flood_mapping_once(json_path, serial: bool = True, num_workers=None,
                     "bathymetry' on some sites; the recommended settings avoid it.)\n")
         raise NenCartaError(
             f"NenCarta reported an error and did not finish: {reported}\n{hint}"
-            "(It exits with code 0 even then, so FIMsim reads the error from its "
-            "output — see the [nencarta] lines above.)")
+            "See the [nencarta] lines above.")
+    if code != 0:
+        raise NenCartaError(
+            f"NenCarta API run failed (worker exit code {code}) — "
+            "see the [nencarta] lines above.")
     log_fn("NenCarta finished successfully.")
     return code
 
@@ -547,14 +664,14 @@ def _is_transient(message: str) -> bool:
     return "whitebox_tools exited with" in message and "101" in message
 
 
-def clear_watershed_outputs(json_path, log_fn=print) -> None:
-    """Delete ``<output_dir>/<name>`` of every watershed in the JSON.
+def clear_watershed_outputs(watersheds: List[Dict], log_fn=print) -> None:
+    """Delete ``<output_dir>/<name>`` of every supplied watershed.
 
     Used after a failed attempt so the next one starts from the inputs alone and
     cannot pick up half-written products (the next attempt must give exactly what
     a first attempt would have).
     """
-    for w in _json_watersheds(json_path):
+    for w in watersheds:
         out, name = w.get("output_dir"), w.get("name")
         if not out or not name:
             continue
@@ -565,23 +682,23 @@ def clear_watershed_outputs(json_path, log_fn=print) -> None:
             log_fn(f"  (cleared the unfinished products in {target})")
 
 
-def run_flood_mapping(json_path, serial: bool = True, num_workers=None,
+def run_flood_mapping(watersheds: List[Dict], serial: bool = True, num_workers=None,
                       log_fn=print, cwd=None) -> int:
-    """Run ``flood-mapping json <file>``; run it again if WhiteboxTools crashed.
+    """Run NenCarta's batch API; retry if WhiteboxTools crashed.
 
-    Returns the exit code; raises NenCartaError when the CLI is missing or the
+    Returns the exit code; raises NenCartaError when the API is missing or the
     run fails, so a failure cannot be reported as success.
     """
     for attempt in range(1, _TRANSIENT_ATTEMPTS + 1):
         try:
-            return _run_flood_mapping_once(json_path, serial, num_workers, log_fn, cwd)
+            return _run_flood_mapping_once(watersheds, serial, num_workers, log_fn, cwd)
         except NenCartaError as exc:
             if attempt == _TRANSIENT_ATTEMPTS or not _is_transient(str(exc)):
                 raise
             log_fn(f"  WARNING: WhiteboxTools crashed (a known intermittent fault, "
                    f"exit code 101) - running NenCarta again "
                    f"({attempt + 1}/{_TRANSIENT_ATTEMPTS}).")
-            clear_watershed_outputs(json_path, log_fn)
+            clear_watershed_outputs(watersheds, log_fn)
 
 
 def find_flood_maps(output_dir, watershed_name: str) -> List[str]:

@@ -7,8 +7,8 @@ Run by the installers' build (CI) and available to anyone:
 
 It does what a real session needs, in the order a real session needs it:
 the dependency check, the programs FIMsim launches as separate processes
-(OWP HAND-FIM runs ``python``, ``git`` and ``aws``; ARC-Curve2Flood runs
-``flood-mapping``), and the main window.  Exit code 0 means all of it worked.
+(OWP HAND-FIM runs ``python``, ``git`` and ``aws``; ARC-Curve2Flood calls
+NenCarta's API in a Python worker), and the main window. Exit code 0 means all of it worked.
 """
 import os
 import shutil
@@ -42,8 +42,7 @@ check("core.deps reports 'Environment OK'", deps.cli(show_header=False) == 0)
 #    PATH (that is how fimserve calls them) AND actually able to start.
 #    Finding them is not enough: a script whose "#!" line holds a path with a
 #    space is found but cannot run ("bad interpreter").
-for tool, args in (("git", ["--version"]), ("aws", ["--version"]),
-                   ("flood-mapping", ["--help"])):
+for tool, args in (("git", ["--version"]), ("aws", ["--version"])):
     exe = shutil.which(tool)
     check(f"'{tool}' is on PATH", exe is not None, exe or "")
     if exe:
@@ -83,6 +82,16 @@ if os.name != "nt":
 out = subprocess.run([sys.executable, "-c", "print(6*7)"],
                      capture_output=True, text=True, timeout=120)
 check("sys.executable runs Python code", out.stdout.strip() == "42")
+
+# Import the same API the model worker calls, without running a simulation.
+api_env = dict(os.environ)
+api_env.pop("QT_API", None)
+api_env["NUMBA_DISABLE_JIT"] = "1"
+out = subprocess.run(
+    [sys.executable, "-c", "from nencarta.main import process_many_watersheds; "
+     "assert callable(process_many_watersheds)"],
+    capture_output=True, text=True, timeout=120, env=api_env)
+check("NenCarta batch API imports", out.returncode == 0, out.stderr.strip()[-500:])
 
 # 3. The main window, without a screen.
 os.environ["QT_QPA_PLATFORM"] = "offscreen"

@@ -126,12 +126,10 @@ _SMOKE: Tuple[Tuple[str, str, str], ...] = (
 
 # Command-line tools FIMsim shells out to.  find_spec cannot see these.
 #   aws           - fimserve's DownloadHUC8 runs `aws s3 sync --no-sign-request`
-#   flood-mapping - the NenCarta CLI that the ARC-Curve2Flood mode drives
 _BINARIES: Tuple[Tuple[str, str, str], ...] = (
     ("aws",           "awscli",   "OWP HAND-FIM mode (downloads the HUC8 HAND data)"),
-    ("flood-mapping", "nencarta", "ARC-Curve2Flood mode"),
 )
-_BINARIES_STEP2 = frozenset({"flood-mapping"})
+_BINARIES_STEP2 = frozenset()
 
 # The anonymous-S3 libraries must agree about which botocore they use.  When
 # they do not, every S3 read dies with

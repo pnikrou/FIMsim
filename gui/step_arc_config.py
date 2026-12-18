@@ -13,10 +13,8 @@ AOI previews its flood-inundation raster.
 All options are real switches of the two tools (verified in their source):
   * mapper                        — Curve2Flood flood-spreading algorithm
   * Make_Output_GPKG              — also save the flood map as GeoPackage
-  * use_land_cover_to_find_banks  — ARC: find channel banks from land cover
-                                    (vs the flat-surface approach)
-  * bathy_use_banks               — ARC: use bank elevations to estimate
-                                    bathymetry
+  * dem_flattens_rivers           — interpretation of the DEM's river surfaces
+  * specified_bathyflow_field     — ARC's Flow_File_BF statistic
 """
 import re
 from pathlib import Path
@@ -25,7 +23,7 @@ from typing import List, Optional
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QGroupBox, QProgressBar, QScrollArea, QStackedWidget, QMessageBox,
-    QComboBox, QCheckBox, QDoubleSpinBox,
+    QComboBox, QCheckBox, QDoubleSpinBox, QLineEdit, QFileDialog, QFormLayout,
 )
 from PyQt6.QtCore import pyqtSignal, Qt
 
@@ -47,25 +45,29 @@ _MAPPERS = [
 ]
 
 
-# Settings Joseph Gutenson (NenCarta author) used in his own NenCarta-GUI run,
-# read off the 2026-10-20 screen-share and written as NenCarta watershed keys.
+# Historical settings from the 2026-10-20 screen-share, kept for the
+# recommended Kernel Weighted preset. The exact FLDPLNpy preset below uses
+# Joseph's subsequently supplied NenCarta configuration.
 # "bathy_args" and "extra" have no widget here: they travel with the preset.
 _JOSEPH_SETTINGS = {
     "find_banks_based_on_landcover": False,
     "bathy_use_banks": True,
     "disable_bathymetry": False,
-    "use_power_laws_for_bathymetry": True,
+    "use_power_laws_for_bathymetry": False,
     "coefficient_depth": 0.27, "exponent_depth": 0.21,
     "coefficient_width": 2.44, "exponent_width": 0.34,
     "clean_dem": False,
-    "make_depth_maps": True, "make_wse_maps": False, "make_velocity_maps": False,
-    "bathy_args": {"Degree_Manip": 90, "Gen_Slope_Dist": 100},
+    "specified_bathyflow_field": "rp2",
+    "make_depth_maps": False, "make_wse_maps": False, "make_velocity_maps": False,
+    "bathy_args": {"Degree_Manip": 90, "Gen_Slope_Dist": 100,
+                   "Drop_Edge_Sections": False},
     "extra": {
         "move_stream_network_to_thalweg": True, "burn_streams": True,
         "new_strm_threshold_km2": 5.0, "area_km2_field": "TotDASqKM",
         "StrmOrder_Field": "StreamOrde", "use_specified_depth_for_bathy_mask": False,
         "make_vdt": True, "make_ap_database": False,
         "make_cross_section_file": False, "estimate_consequences": False,
+        "use_yaml": True,
     },
 }
 
@@ -97,7 +99,83 @@ _PRESETS = {
         "fallbacks": [{"label": "the FIMsim classic settings", **_CLASSIC_SETTINGS}],
     },
     _PRESET_CLASSIC: dict(_CLASSIC_SETTINGS),
-    _PRESET_JOSEPH_EXACT: {**_JOSEPH_SETTINGS, "mapper": "Curve2Flood-FLDPLNpy"},
+    _PRESET_JOSEPH_EXACT: {
+        **_JOSEPH_SETTINGS,
+        "mapper": "Curve2Flood-FLDPLNpy",
+        "make_wse_maps": False,
+        # These saved preset keys become arc_args when the JSON is written.
+        # Bank settings are assumed by the preset; power laws remain editable.
+        "bathy_args": {
+            "Depth_Varying_N": True,
+            "shallow_factor": 4.83,
+            "k_decay": 12.9,
+            "deep_factor": 1,
+            "Subcell_Channels": True,
+            "Standard_Step_Eddy_Length": 943,
+            "Bathy_Smooth_Banks": False,
+            "Bathy_Smooth_Bed": True,
+            "Bathy_Bed_Cap": False,
+            "Gen_Dir_Dist": 13,
+            "Degree_Manip": 0.0,
+            "Degree_Interval": 1.0,
+            "Low_Spot_Range": 0,
+            "Bathy_Trap_H": 0.012,
+            "Stream_Slope_Method": "local_average",
+            "Gen_Slope_Dist": 120,
+            "Standard_Step": True,
+            "Valley_Sections": True,
+            "Valley_Dir_Widths": 13.9,
+            "Valley_Dir_Dist": 120,
+            "Drop_Edge_Sections": False,
+            "VDT_Database_NumIterations": 15,
+        },
+        "extra": {
+            **_JOSEPH_SETTINGS["extra"],
+            # Domain paths, event dates and streamflow selection still come
+            # from the project/input steps; the flow statistics file is part
+            # of this supplied preset.
+            "representative_cross_section_creation": False,
+            "make_representative_cross_section_file": False,
+            "buffer": False,
+            "streams_as_parquet": False,
+            "specified_highflow_field": "rp100_premium",
+            "reanalysis_file": "D:/Gutenson_ERDC/2022_Microhydro/Streamflow_Data/NWM/NWM_return_period_data.csv",
+            "lakes": "C:/Users/jlgut/OneDrive/Desktop/nencarta_libraries/data/all_lakes_filtered_trimmed_tiled.gpkg",
+            "ocean": "C:/Users/jlgut/OneDrive/Desktop/nencarta_libraries/data/World_Seas_IHO_v3_tiled.gpkg",
+            "remove_old_forecast_files": False,
+            "relocate_misplaced_streams": True,
+            "minimize_output_files": True,
+            "new_strm_threshold_km2": 0.25,
+            "use_dem_derived_channel_mask": True,
+            "dem_flattens_rivers": "no",
+            "drop_multilinestrings": False,
+            "land_watervalue": 80,
+            "outlet_exchange": "off",
+            "make_curvefile": True,
+            "vdt_file_extension": "txt",
+            "use_parquet": False,
+            "fldpln_library_args": {
+                "max_profile_deviation": 0.277,
+                "spill_decay": 0.089,
+            },
+            "curve2flood_args": {
+                "FLDPLN_Min_Flood_Depth": 0.034,
+                "Flood_WaterLC_and_STRM_Cells": True,
+                "Make_Output_GPKG": True,
+            },
+            "make_fist_inputs": False,
+            "estimate_consequences": False,
+            "overwrite": True,
+            "overwrite_floodmaps": True,
+            "compression": "ZSTD",
+            "raise_errors_if_nothing_in_domain": True,
+            "parallel": False,
+            "profile": True,
+            "quiet": False,
+            "use_yaml": True,
+            "short_file_names": False,
+        },
+    },
 }
 
 
@@ -113,11 +191,18 @@ class ArcRunConfigPanel(QWidget):
         self._extra = {}          # NenCarta keys with no widget (set by a preset)
         self._bathy_args = {}
         self._fallbacks = []      # settings to retry with if NenCarta cannot finish
+        self._find_banks_based_on_landcover = _JOSEPH_SETTINGS["find_banks_based_on_landcover"]
+        self._bathy_use_banks = _JOSEPH_SETTINGS["bathy_use_banks"]
         self._baselines = {}      # what each preset's config looks like once applied
         self._applying = True     # no edits until construction is done
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(8)
+
+        input_settings_group = QGroupBox("Input Settings")
+        input_layout = QVBoxLayout(input_settings_group)
+        input_layout.setSpacing(8)
+        layout.addWidget(input_settings_group)
 
         preset_row = QHBoxLayout()
         preset_row.addWidget(QLabel("Settings:"))
@@ -134,17 +219,22 @@ class ArcRunConfigPanel(QWidget):
             "finish with them, FIMsim reruns the AOI with the classic settings "
             "and says so in the log.\n\n"
             "Classic = what FIMsim used before (bathymetry switched off).\n\n"
+            "Joseph's exact FLDPLNpy preset = the supplied NenCarta configuration, "
+            "with depth-varying roughness, subcell channels, standard-step and "
+            "valley sections, a 0.25 km² stream threshold, the specified NWM "
+            "return-period CSV, and depth and water-surface-elevation maps. "
+            "The DEM, streamflow and event date come from your input steps.\n\n"
             "Needs ARC 67308c1 or newer (the power laws).")
         self._preset.activated.connect(self._on_preset_chosen)
         preset_row.addWidget(self._preset)
         preset_row.addStretch()
-        layout.addLayout(preset_row)
+        input_layout.addLayout(preset_row)
 
         self._preset_note = QLabel("")
         self._preset_note.setWordWrap(True)
         self._preset_note.setStyleSheet("color:#718096; font-size:11px;")
         self._preset_note.setVisible(False)
-        layout.addWidget(self._preset_note)
+        input_layout.addWidget(self._preset_note)
         self.config_changed.connect(self._on_edited)
 
         mp_row = QHBoxLayout()
@@ -161,44 +251,43 @@ class ArcRunConfigPanel(QWidget):
             lambda *_: self.config_changed.emit())
         mp_row.addWidget(self._mapper)
         mp_row.addStretch()
-        layout.addLayout(mp_row)
+        input_layout.addLayout(mp_row)
 
-        self._banks_lc = QCheckBox(
-            "Find channel banks from land cover  (find_banks_based_on_landcover)")
-        self._banks_lc.setChecked(True)
-        self._banks_lc.setToolTip(
-            "ARC option: locate the channel banks from the land-cover raster "
-            "(water class). Unchecked uses ARC's flat-surface approach.")
-        self._banks_lc.toggled.connect(lambda *_: self.config_changed.emit())
-        layout.addWidget(self._banks_lc)
+        dem_flattening_row = QHBoxLayout()
+        dem_flattening_label = QLabel(
+            "The DEM flattens every river wide enough to show "
+            "[recommended for DEM resolutions >10 m] (dem_flattens_rivers):")
+        dem_flattening_label.setWordWrap(True)
+        dem_flattening_row.addWidget(dem_flattening_label, 1)
+        self._dem_flattens_rivers = QComboBox()
+        self._dem_flattens_rivers.addItems(["auto", "yes", "no"])
+        self._dem_flattens_rivers.setToolTip(
+            "Whether the DEM flattens all rivers wide enough to show. "
+            "auto lets NenCarta detect this from the DEM. Used with DEM-derived channel masks.")
+        self._dem_flattens_rivers.currentTextChanged.connect(lambda *_: self.config_changed.emit())
+        dem_flattening_row.addWidget(self._dem_flattens_rivers)
+        input_layout.addLayout(dem_flattening_row)
 
-        self._bathy_banks = QCheckBox(
-            "Use bank elevations to estimate bathymetry  (bathy_use_banks)")
-        self._bathy_banks.setChecked(False)
-        self._bathy_banks.setToolTip(
-            "ARC option: estimate the (unseen) channel bathymetry from the "
-            "bank elevations and a channel-forming discharge, instead of "
-            "carving it from the water surface. Joseph Gutenson (NenCarta "
-            "author) suggested this by email (2026-09-18) as a fix for "
-            "under-prediction.\n\n"
-            "Benchmarks against real flood-extent imagery: on its own (ARC "
-            "522d591, Sep 2026, 5 AOIs) it raised detection (POD) at the cost "
-            "of far more false alarms. Combined with the power laws, the "
-            "thalweg step and the Kernel Weighted mapper (the recommended "
-            "settings, ARC 67308c1, Nov 2026, 8 AOIs) it was the best "
-            "option - the thalweg step is what makes the difference.")
-        self._bathy_banks.toggled.connect(self._on_bathy_toggled)
-        layout.addWidget(self._bathy_banks)
+        baseflow_row = QHBoxLayout()
+        baseflow_row.addWidget(QLabel("Flow for the bathymetry (Flow_File_BF):"))
+        self._baseflow_field = QLineEdit("rp2")
+        self._baseflow_field.setPlaceholderText("rp2")
+        self._baseflow_field.setToolTip(
+            "Flow-statistic column passed to NenCarta as specified_bathyflow_field "
+            "and written to ARC as Flow_File_BF. Default: rp2.")
+        self._baseflow_field.textChanged.connect(lambda *_: self.config_changed.emit())
+        baseflow_row.addWidget(self._baseflow_field, 1)
+        input_layout.addLayout(baseflow_row)
 
         # ── Power-law bankfull regression (refines bathy_use_banks) ──────────
         self._power_laws = QCheckBox(
-            "Use bankfull regression coefficients  (use_power_laws_for_bathymetry)")
+            "Use bankfull depth regression coefficients  (use_power_laws_for_bathymetry)")
         self._power_laws.setChecked(False)
         self._power_laws.setToolTip(
-            "Estimate the channel-forming (bankfull) depth/width from a "
+            "Estimate the channel-forming (bankfull) depth from a "
             "regionalized hydraulic-geometry power law instead of NenCarta's "
-            "own bank-elevation search. Only used when 'Use bank elevations "
-            "to estimate bathymetry' above is also checked. Defaults are "
+            "own bank-elevation search. Joseph's presets assume bank-based "
+            "bathymetry. Defaults are "
             "Table 7 of Bieger et al. (2015), JAWRA — the same coefficients "
             "Joseph Gutenson (NenCarta author) recommended by email.\n\n"
             "Needs ARC 67308c1 (Sep 2026) or newer: earlier ARC versions "
@@ -206,30 +295,36 @@ class ArcRunConfigPanel(QWidget):
             "coefficients and silently ignored them - the output was "
             "pixel-identical to plain bank-elevation bathymetry.")
         self._power_laws.toggled.connect(self._on_bathy_toggled)
-        layout.addWidget(self._power_laws)
-
-        coef_row = QHBoxLayout()
         self._coef_spins = {}
-        for key, label, default in (
-            ("coefficient_depth", "Depth coeff.", 0.27),
-            ("exponent_depth",    "Depth exp.",   0.21),
-            ("coefficient_width", "Width coeff.", 2.44),
-            ("exponent_width",    "Width exp.",   0.34),
+        for name, title, coefficients in (
+            ("width", "Width regression (required for all runs)", (
+                ("coefficient_width", "Width coefficient", 2.44),
+                ("exponent_width", "Width exponent", 0.34),
+            )),
+            ("depth", "Depth regression", (
+                ("coefficient_depth", "Depth coefficient", 0.27),
+                ("exponent_depth", "Depth exponent", 0.21),
+            )),
         ):
-            coef_row.addWidget(QLabel(label + ":"))
-            spin = QDoubleSpinBox()
-            spin.setDecimals(3)
-            spin.setRange(0.0, 100.0)
-            spin.setSingleStep(0.01)
-            spin.setValue(default)
-            spin.setFixedWidth(80)
-            spin.valueChanged.connect(lambda *_: self.config_changed.emit())
-            self._coef_spins[key] = spin
-            coef_row.addWidget(spin)
-        coef_row.addStretch()
-        self._coef_row_w = QWidget()
-        self._coef_row_w.setLayout(coef_row)
-        layout.addWidget(self._coef_row_w)
+            group = QGroupBox(title)
+            coef_row = QHBoxLayout(group)
+            for key, label, default in coefficients:
+                coef_row.addWidget(QLabel(f"{label} ({key}):"))
+                spin = QDoubleSpinBox()
+                spin.setDecimals(3)
+                spin.setRange(0.0, 100.0)
+                spin.setSingleStep(0.01)
+                spin.setValue(default)
+                spin.setFixedWidth(80)
+                spin.valueChanged.connect(lambda *_: self.config_changed.emit())
+                spin.lineEdit().textChanged.connect(lambda *_: self.config_changed.emit())
+                self._coef_spins[key] = spin
+                coef_row.addWidget(spin)
+            coef_row.addStretch()
+            setattr(self, f"_{name}_coef_group", group)
+        input_layout.addWidget(self._width_coef_group)
+        input_layout.addWidget(self._power_laws)
+        input_layout.addWidget(self._depth_coef_group)
 
         self._disable_bathy = QCheckBox(
             "Disable bathymetry entirely  (disable_bathymetry)")
@@ -245,32 +340,110 @@ class ArcRunConfigPanel(QWidget):
             "with KeyError: '' on some sites (T2_06, T2_09, T2_17 of the "
             "8 tested) - which is why the recommended settings do not use it.")
         self._disable_bathy.toggled.connect(self._on_bathy_toggled)
-        layout.addWidget(self._disable_bathy)
+        input_layout.addWidget(self._disable_bathy)
 
         self._on_bathy_toggled()
 
-        self._clean_dem = QCheckBox("Clean the DEM before processing  (clean_dem)")
-        self._clean_dem.setChecked(False)
-        self._clean_dem.toggled.connect(lambda *_: self.config_changed.emit())
-        layout.addWidget(self._clean_dem)
+        input_layout.addWidget(QLabel("Reanalysis flow file (required):"))
+        reanalysis_row = QHBoxLayout()
+        self._reanalysis_file = QLineEdit()
+        self._reanalysis_file.setPlaceholderText("Leave blank to retrieve flow statistics automatically")
+        self._reanalysis_file.setClearButtonEnabled(True)
+        self._reanalysis_file.setToolTip(
+            "CSV or Parquet flow statistics file passed to NenCarta as reanalysis_file. "
+            "Leave blank to let NenCarta retrieve the statistics.")
+        self._reanalysis_file.textChanged.connect(lambda *_: self.config_changed.emit())
+        reanalysis_row.addWidget(self._reanalysis_file, 1)
+        self._reanalysis_browse = QPushButton("Browse…")
+        self._reanalysis_browse.clicked.connect(self._browse_reanalysis_file)
+        reanalysis_row.addWidget(self._reanalysis_browse)
+        input_layout.addLayout(reanalysis_row)
+
+        input_layout.addWidget(QLabel("Lake polygons (recommended) (lakes):"))
+        lakes_row = QHBoxLayout()
+        self._lakes = QLineEdit()
+        self._lakes.setPlaceholderText("Recommended lake polygon file for filtering")
+        self._lakes.setClearButtonEnabled(True)
+        self._lakes.setToolTip(
+            "Lake polygons are excluded from burned channels and cut the moved stream network. "
+            "Leave blank if no lake polygon file is supplied.")
+        self._lakes.textChanged.connect(lambda *_: self.config_changed.emit())
+        lakes_row.addWidget(self._lakes, 1)
+        self._lakes_browse = QPushButton("Browse…")
+        self._lakes_browse.clicked.connect(self._browse_lakes)
+        lakes_row.addWidget(self._lakes_browse)
+        input_layout.addLayout(lakes_row)
+
+        input_layout.addWidget(QLabel("Ocean mask polygons (recommended) (ocean):"))
+        ocean_row = QHBoxLayout()
+        self._ocean = QLineEdit()
+        self._ocean.setPlaceholderText("Recommended ocean polygon file for filtering")
+        self._ocean.setClearButtonEnabled(True)
+        self._ocean.setToolTip(
+            "Ocean polygons define areas set to NoData in the burned DEM and where streams end at the coast. "
+            "NenCarta uses this mask when burn_streams is enabled. Leave blank if no ocean mask is supplied.")
+        self._ocean.textChanged.connect(lambda *_: self.config_changed.emit())
+        ocean_row.addWidget(self._ocean, 1)
+        self._ocean_browse = QPushButton("Browse…")
+        self._ocean_browse.clicked.connect(self._browse_ocean)
+        ocean_row.addWidget(self._ocean_browse)
+        input_layout.addLayout(ocean_row)
+
+        stream_fields_group = QGroupBox("Stream attribute fields")
+        stream_fields_layout = QFormLayout(stream_fields_group)
+        self._stream_fields = {}
+        for key, label, placeholder, tooltip in (
+            ("area_km2_field", "Drainage area field (km²)", "Required, NenCarta default: DSContArea_km2",
+             "Stream attribute in provided flowline data containing drainage area in square kilometres."),
+            ("area_m2_field", "Drainage area field (m²)", "Required, if area_km2_field is missing. NenCarta default: DSContArea",
+             "Stream attribute in provided flowline data containing drainage area in square metres, used when the km² field is missing."),
+            ("StrmOrder_Field", "Stream order field", "stream-order attribute",
+             "Stream attribute in provided flowline data containing stream order. Leave blank if unused."),
+        ):
+            edit = QLineEdit()
+            edit.setObjectName(key)
+            edit.setPlaceholderText(placeholder)
+            edit.setClearButtonEnabled(True)
+            edit.setToolTip(tooltip + " Blank entries use NenCarta's default.")
+            edit.textChanged.connect(lambda *_: self.config_changed.emit())
+            self._stream_fields[key] = edit
+            stream_fields_layout.addRow(f"{key} ({label}):", edit)
+        input_layout.addWidget(stream_fields_group)
+
+        output_settings_group = QGroupBox("Output Settings")
+        output_layout = QVBoxLayout(output_settings_group)
+        output_layout.setSpacing(8)
+        layout.addWidget(output_settings_group)
 
         # Extra products NenCarta can write alongside the flood extent.
         self._depth = QCheckBox("Water-depth maps  (make_depth_maps)")
         self._depth.setChecked(True)
         self._depth.toggled.connect(lambda *_: self.config_changed.emit())
-        layout.addWidget(self._depth)
+        output_layout.addWidget(self._depth)
 
         self._wse = QCheckBox("Water-surface-elevation maps  (make_wse_maps)")
         self._wse.toggled.connect(lambda *_: self.config_changed.emit())
-        layout.addWidget(self._wse)
+        output_layout.addWidget(self._wse)
 
         self._vel = QCheckBox("Velocity maps  (make_velocity_maps)")
         self._vel.toggled.connect(lambda *_: self.config_changed.emit())
-        layout.addWidget(self._vel)
+        output_layout.addWidget(self._vel)
+
+        self._overwrite = QCheckBox("Remake everything that already exists (overwrite)")
+        self._overwrite.setChecked(True)
+        self._overwrite.setToolTip("Remake NenCarta's intermediate files when they already exist.")
+        self._overwrite.toggled.connect(lambda *_: self.config_changed.emit())
+        output_layout.addWidget(self._overwrite)
+
+        self._overwrite_floodmaps = QCheckBox(
+            "Remake just the flood maps that already exist (overwrite_floodmaps)")
+        self._overwrite_floodmaps.setChecked(True)
+        self._overwrite_floodmaps.toggled.connect(lambda *_: self.config_changed.emit())
+        output_layout.addWidget(self._overwrite_floodmaps)
 
         note = QLabel(
-            "FIMsim writes <b>nencarta.json</b> and runs NenCarta's "
-            "<code>flood-mapping</code>, which drives ARC (rating curves) and "
+            "FIMsim passes these settings to NenCarta's Python API, "
+            "which drives ARC (rating curves) and "
             "Curve2Flood (flood mapping) and fetches its own streamflow and "
             "land cover. The streamflow source and event date come from the "
             "Streamflow step. This can take several minutes per AOI.")
@@ -288,11 +461,8 @@ class ArcRunConfigPanel(QWidget):
 
     def _on_bathy_toggled(self, *_):
         disabled = self._disable_bathy.isChecked()
-        self._bathy_banks.setEnabled(not disabled)
-        self._power_laws.setEnabled(not disabled and self._bathy_banks.isChecked())
-        self._coef_row_w.setVisible(
-            (not disabled) and self._bathy_banks.isChecked()
-            and self._power_laws.isChecked())
+        self._power_laws.setEnabled(not disabled and self._bathy_use_banks)
+        self._depth_coef_group.setVisible(self._power_laws.isChecked())
         self.config_changed.emit()
 
     def _on_preset_chosen(self, index: int):
@@ -343,26 +513,61 @@ class ArcRunConfigPanel(QWidget):
         self._preset_note.setVisible(True)
 
     def is_ready(self) -> bool:
-        return True
+        return all(self._coef_spins[key].hasAcceptableInput()
+                   for key in ("coefficient_width", "exponent_width"))
+
+    def _browse_reanalysis_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select reanalysis flow file", self._reanalysis_file.text().strip(),
+            "Flow statistics (*.csv *.parquet);;CSV files (*.csv);;Parquet files (*.parquet);;All files (*)",
+        )
+        if path:
+            self._reanalysis_file.setText(path)
+
+    def _browse_lakes(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select lake polygons", self._lakes.text().strip(),
+            "Vector files (*.gpkg *.shp *.geojson *.json *.parquet *.fgb);;All files (*)",
+        )
+        if path:
+            self._lakes.setText(path)
+
+    def _browse_ocean(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select ocean mask polygons", self._ocean.text().strip(),
+            "Vector files (*.gpkg *.shp *.geojson *.json *.parquet *.fgb);;All files (*)",
+        )
+        if path:
+            self._ocean.setText(path)
 
     def get_config(self) -> dict:
         """Keys here are NenCarta watershed keys, passed straight through."""
         cfg = {
             "mapper":  self._mapper.currentText(),
-            "find_banks_based_on_landcover": self._banks_lc.isChecked(),
-            "bathy_use_banks":   self._bathy_banks.isChecked(),
+            "find_banks_based_on_landcover": self._find_banks_based_on_landcover,
+            "bathy_use_banks": self._bathy_use_banks,
+            "dem_flattens_rivers": self._dem_flattens_rivers.currentText(),
+            "specified_bathyflow_field": self._baseflow_field.text().strip() or "rp2",
             "disable_bathymetry": self._disable_bathy.isChecked(),
             "use_power_laws_for_bathymetry": self._power_laws.isChecked(),
-            "clean_dem":         self._clean_dem.isChecked(),
+            "clean_dem": _JOSEPH_SETTINGS["clean_dem"],
             "make_depth_maps":   self._depth.isChecked(),
             "make_wse_maps":     self._wse.isChecked(),
             "make_velocity_maps": self._vel.isChecked(),
+            "reanalysis_file": self._reanalysis_file.text().strip(),
+            "lakes": self._lakes.text().strip(),
+            "ocean": self._ocean.text().strip(),
+            "overwrite": self._overwrite.isChecked(),
+            "overwrite_floodmaps": self._overwrite_floodmaps.isChecked(),
         }
-        if self._power_laws.isChecked():
-            for key, spin in self._coef_spins.items():
+        cfg.update({key: edit.text().strip() for key, edit in self._stream_fields.items()})
+        for key, spin in self._coef_spins.items():
+            if key.endswith("_width") or self._power_laws.isChecked():
                 cfg[key] = float(spin.value())
-        if self._bathy_args:
-            cfg["bathy_args"] = dict(self._bathy_args)
+        cfg["bathy_args"] = {
+            **self._bathy_args,
+            "Drop_Edge_Sections": False,
+        }
         if self._extra:
             cfg["extra"] = dict(self._extra)
         if self._fallbacks:
@@ -373,19 +578,43 @@ class ArcRunConfigPanel(QWidget):
 
     def set_config(self, cfg: dict):
         cfg = cfg or {}
-        self._bathy_args = dict(cfg.get("bathy_args") or {})
-        self._extra = dict(cfg.get("extra") or {})
+        edge_keys = {"drop_edge_sections", "edge_margin"}
+        self._bathy_args = {key: value for key, value in (cfg.get("bathy_args") or {}).items()
+                            if key.lower() not in edge_keys}
+        self._extra = {key: value for key, value in (cfg.get("extra") or {}).items()
+                       if key.lower() not in edge_keys}
+        for group in ("arc_args", "bathy_args"):
+            if self._extra.get(group):
+                self._extra[group] = {key: value for key, value in self._extra[group].items()
+                                      if key.lower() not in edge_keys}
+        self._extra.pop("clean_dem", None)
+        self._find_banks_based_on_landcover = bool(cfg.get(
+            "find_banks_based_on_landcover", cfg.get("use_land_cover_to_find_banks",
+                                                     _JOSEPH_SETTINGS["find_banks_based_on_landcover"])))
+        self._bathy_use_banks = bool(cfg.get("bathy_use_banks", _JOSEPH_SETTINGS["bathy_use_banks"]))
+        flattening = cfg.get("dem_flattens_rivers", self._extra.pop("dem_flattens_rivers", "auto"))
+        if isinstance(flattening, bool):
+            flattening = "yes" if flattening else "no"
+        self._dem_flattens_rivers.setCurrentText(str(flattening or "auto").lower())
+        baseflow = cfg.get("specified_bathyflow_field", self._extra.pop("specified_bathyflow_field", "rp2"))
+        self._baseflow_field.setText(str(baseflow or "rp2"))
+        for key, edit in self._stream_fields.items():
+            value = cfg.get(key, self._extra.pop(key, ""))
+            edit.setText(str(value or ""))
+        reanalysis_file = cfg.get("reanalysis_file", self._extra.pop("reanalysis_file", ""))
+        self._reanalysis_file.setText(str(reanalysis_file or ""))
+        lakes = cfg.get("lakes", self._extra.pop("lakes", ""))
+        self._lakes.setText(str(lakes or ""))
+        ocean = cfg.get("ocean", self._extra.pop("ocean", ""))
+        self._ocean.setText(str(ocean or ""))
+        for key, checkbox in (("overwrite", self._overwrite),
+                              ("overwrite_floodmaps", self._overwrite_floodmaps)):
+            checkbox.setChecked(bool(cfg.get(key, self._extra.pop(key, True))))
         self._fallbacks = [dict(f) for f in (cfg.get("fallbacks") or [])]
         if cfg.get("mapper") in _MAPPERS:
             self._mapper.setCurrentText(cfg["mapper"])
-        # "use_land_cover_to_find_banks" is the old ARC-era key; NenCarta calls
-        # it find_banks_based_on_landcover.  Accept both so saved projects load.
-        for key, w in (("find_banks_based_on_landcover", self._banks_lc),
-                       ("use_land_cover_to_find_banks", self._banks_lc),
-                       ("bathy_use_banks",    self._bathy_banks),
-                       ("disable_bathymetry", self._disable_bathy),
+        for key, w in (("disable_bathymetry", self._disable_bathy),
                        ("use_power_laws_for_bathymetry", self._power_laws),
-                       ("clean_dem",          self._clean_dem),
                        ("make_depth_maps",    self._depth),
                        ("make_wse_maps",      self._wse),
                        ("make_velocity_maps", self._vel)):
@@ -837,6 +1066,12 @@ class StepArcConfigWidget(QWidget):
                 "No AOIs are confirmed.\n\n"
                 "Go back to the AOI step and confirm at least one feature first."
             )
+            return
+
+        panels = ([self._single_panel] if len(self._aoi_features) <= 1
+                  else self._cards)
+        if not all(panel.is_ready() for panel in panels):
+            self._log("Enter a valid width coefficient and width exponent for every AOI.")
             return
 
         if len(self._aoi_features) <= 1:
