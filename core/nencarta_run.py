@@ -644,19 +644,6 @@ def _run_flood_mapping_once(watersheds: List[Dict], serial: bool = True, num_wor
     return code
 
 
-_TRANSIENT_ATTEMPTS = 3
-
-
-def _is_transient(message: str) -> bool:
-    """WhiteboxTools panics (exit code 101) on a minority of runs.
-
-    NenCarta documents this itself (tasks/move_streams.py :: _run_whitebox):
-    the identical inputs succeed on the next attempt.  Measured here: a site that
-    crashed on its first two tries then finished on five of five.
-    """
-    return "whitebox_tools exited with" in message and "101" in message
-
-
 def clear_watershed_outputs(watersheds: List[Dict], log_fn=print) -> None:
     """Delete ``<output_dir>/<name>`` of every supplied watershed.
 
@@ -677,21 +664,13 @@ def clear_watershed_outputs(watersheds: List[Dict], log_fn=print) -> None:
 
 def run_flood_mapping(watersheds: List[Dict], serial: bool = True, num_workers=None,
                       log_fn=print, cwd=None) -> int:
-    """Run NenCarta's batch API; retry if WhiteboxTools crashed.
+    """Run NenCarta's batch API.
 
     Returns the exit code; raises NenCartaError when the API is missing or the
     run fails, so a failure cannot be reported as success.
     """
-    for attempt in range(1, _TRANSIENT_ATTEMPTS + 1):
-        try:
-            return _run_flood_mapping_once(watersheds, serial, num_workers, log_fn, cwd)
-        except NenCartaError as exc:
-            if attempt == _TRANSIENT_ATTEMPTS or not _is_transient(str(exc)):
-                raise
-            log_fn(f"  WARNING: WhiteboxTools crashed (a known intermittent fault, "
-                   f"exit code 101) - running NenCarta again "
-                   f"({attempt + 1}/{_TRANSIENT_ATTEMPTS}).")
-            clear_watershed_outputs(watersheds, log_fn)
+    return _run_flood_mapping_once(watersheds, serial, num_workers, log_fn, cwd)
+
 
 
 def find_flood_maps(output_dir, watershed_name: str) -> List[str]:

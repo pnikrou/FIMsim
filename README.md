@@ -187,8 +187,7 @@ thalweg, streams burned into the DEM and a 5 km² stream threshold, with the Ker
 Weighted mapper; *Classic (no bathymetry)*, FIMsim's earlier default; and *FLDPLNpy*,
 the NenCarta authors' full configuration with the FLDPLNpy mapper. If NenCarta cannot
 finish an AOI with the Recommended settings, FIMsim reruns that AOI with the Classic
-settings and says so in the log. A WhiteboxTools crash (an intermittent fault NenCarta
-itself documents) is retried up to three times, and the thalweg step runs with
+settings and says so in the log. The thalweg step runs with
 `PYTHONHASHSEED=0` because its result otherwise changes from run to run.
 
 **NWM runs need no API key.** The return periods NenCarta needs (rp2 … rp100) come from
