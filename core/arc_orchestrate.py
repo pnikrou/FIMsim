@@ -443,8 +443,8 @@ def run_arc_flowfile_for_all_aois(ctx_path: str, ctx: dict,
     longer does: NenCarta fetches its own streamflow (GEOGLOWS or NWM) as part
     of the run, so this step only captures WHICH source and event to ask it
     for.  The settings are validated against NenCarta's rules now — a bad
-    forecast hour or a missing API key is far cheaper to catch here than part
-    way into the run — then saved for the Run step to put in the JSON.
+    forecast hour is far cheaper to catch here than part way into the run —
+    then saved for the Run step.
     """
     from core.nencarta_run import (STREAMFLOW_SOURCES, FORECAST_HOURS,
                                    _as_yyyymmdd, NenCartaError)
@@ -456,39 +456,8 @@ def run_arc_flowfile_for_all_aois(ctx_path: str, ctx: dict,
             raise RuntimeError(
                 f"{where}: streamflow_source must be one of "
                 f"{', '.join(STREAMFLOW_SOURCES)} — got {src!r}.")
-        # An NWM run needs the CIROH key even though FIMsim supplies the flow
-        # files itself.  Supplying them removes NenCarta's *forecast* call, not
-        # its return-period call: process_watershed validates the key before it
-        # looks at floodmap_mode (nencarta/main.py :: validate_nwm_api_key), and
-        # the bathymetry step then asks nwm-api.ciroh.org for the rp2 /
-        # rp100_premium fields it sizes channels with.  A missing key ends the
-        # run at the gate with nothing written, so it is checked here, where the
-        # message can say what to do about it.
-        if src.upper().startswith("NWM"):
-            from core.api_keys import (load_nwm_api_key, check_nwm_api_key,
-                                       KEY_REJECTED)
-            key = str(cfg.get("nwm_api_key") or "").strip() or load_nwm_api_key()
-            if not key:
-                raise RuntimeError(
-                    f"{where}: NWM needs a CIROH API key. NenCarta asks "
-                    "nwm-api.ciroh.org for the return periods its bathymetry "
-                    "step uses, and refuses to start without one. Enter it "
-                    "once in the Streamflow step (request one at hub.ciroh.org "
-                    "→ NWM BigQuery API), or choose GEOGLOWS, whose return "
-                    "periods are public.")
-            why = check_nwm_api_key(key)
-            if why and why.startswith(KEY_REJECTED):
-                raise RuntimeError(
-                    f"{where}: the saved NWM API key did not work — {why}. "
-                    "Re-enter it in the Streamflow step.")
-            if why:
-                # A server error or no connection: the key was not checked,
-                # so do not send the user off to re-enter a key that may be fine.
-                raise RuntimeError(
-                    f"{where}: the CIROH service did not answer the NWM API "
-                    f"key check — {why}. This is usually temporary; run the "
-                    "step again in a few minutes.")
-            cfg["nwm_api_key"] = key
+        # Old projects saved the NWM API key here; it is no longer used.
+        cfg.pop("nwm_api_key", None)
         if cfg.get("forensic_forecast_date"):
             cfg["forensic_forecast_date"] = _as_yyyymmdd(
                 cfg["forensic_forecast_date"])
@@ -696,9 +665,22 @@ def _arc_manning_or_none(path, log_fn=print):
     return None
 
 
-def _saved_nwm_key():
-    from core.api_keys import load_nwm_api_key
-    return load_nwm_api_key() or None
+def _return_period_file(cfg: dict, log_fn=print):
+    """The flow-statistics table NenCarta should read (``reanalysis_file``).
+
+    A file chosen in the Run step wins.  For NWM, FIMsim otherwise supplies the
+    NenCarta authors' NWM return-period table, so no NWM API key is needed.
+    GEOGLOWS return periods are public and NenCarta fetches them itself.
+    """
+    chosen = str(cfg.get("reanalysis_file") or "").strip()
+    if chosen:
+        if not Path(chosen).exists():
+            raise RuntimeError(f"Return-period flow file not found: {chosen}")
+        return chosen
+    if str(cfg.get("streamflow_source", "")).upper().startswith("NWM"):
+        from core.nencarta_data import nwm_return_period_file
+        return nwm_return_period_file(log_fn)
+    return None
 
 
 def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
@@ -755,13 +737,6 @@ def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
         streamflow_source=cfg.get("streamflow_source", "GEOGLOWS"),
         age_of_forecast_days=cfg.get("age_of_forecast_days", 7),
         geoglows_vpu=cfg.get("geoglows_vpu", feat_ctx.get("geoglows_vpu")),
-        # Read the key at the moment the API settings are built, not whenever the
-        # Streamflow panel happened to look: a project saved before the key
-        # existed still runs.
-        nwm_api_key=(cfg.get("nwm_api_key")
-                     or (_saved_nwm_key()
-                         if str(cfg.get("streamflow_source", ""))
-                         .upper().startswith("NWM") else None)),
         specify_depths_for_bathy_mask=cfg.get("specify_depths_for_bathy_mask"),
         bathy_args=cfg.get("bathy_args"),
         floodmap_args=cfg.get("floodmap_args"),
@@ -777,7 +752,7 @@ def _nencarta_entry(name: str, folder: str, feat_ctx: dict, cfg: dict,
         user_flow_files=(flow_files or None),
         mannings_text_file=_arc_manning_or_none(
             feat_ctx.get("arc_mannings_n_path"), log_fn),
-        reanalysis_file=cfg.get("reanalysis_file"),
+        reanalysis_file=_return_period_file(cfg, log_fn),
         lakes=cfg.get("lakes"),
         ocean=cfg.get("ocean"),
         dem_flattens_rivers=cfg.get("dem_flattens_rivers"),

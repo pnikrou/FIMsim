@@ -38,7 +38,7 @@ RETRO_DAILY_URI  = "s3://geoglows-v2/retrospective/daily.zarr"
 # (1940-01-01 07:00 -> present, 759,785 steps).  NenCarta's own fallback only
 # reads the daily store, so a historic request there can only ever be a daily
 # mean — the hour is ignored.  Driving user_flow_files from this store instead
-# gives a genuine sub-daily map without needing an NWM API key.
+# gives a genuine sub-daily map.
 RETRO_HOURLY_URI = "s3://geoglows-v2/retrospective/hourly.zarr"
 
 
@@ -65,8 +65,7 @@ COVERAGE = {
                  "they are different quantities — the retrospective is a "
                  "reanalysis of what happened, a forecast is what was "
                  "predicted beforehand — so pick the one you mean.  Needs the "
-                 "NHDPlus flowline (COMID); the return periods need the CIROH "
-                 "API key, the discharge itself does not."),
+                 "NHDPlus flowline (COMID)."),
     },
 }
 

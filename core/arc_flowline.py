@@ -1,13 +1,15 @@
 """ARC step 5 — Flowline.
 
-Download the NHD stream network for an AOI and save it as a shapefile that ARC
-uses as its ``flowline`` input (the stream reaches).  Saved to:
+Save the AOI's stream network as the shapefile NenCarta uses as its
+``flowline`` input (the stream reaches):
 
     <AOI>/arc-files/flowline.shp
 
-The whole clipped NHD network is saved (not just the main river) because ARC
-builds a rating curve for every reach; NenCarta's ``process_stream_network``
-option then derives the connectivity it needs.
+For NWM the reaches come from the NHDPlus v2.1 flowlines the NenCarta authors
+use (with TOCOMID, the downstream reach); the USGS NHD service is the fallback
+when that file cannot be read.  GEOGLOWS reaches come from the GEOGLOWS v2
+network, or the user supplies a file.  The whole clipped network is saved (not
+just the main river) because ARC builds a rating curve for every reach.
 """
 from pathlib import Path
 
@@ -39,6 +41,25 @@ def _load_user_flowline(user_path, log_fn=print):
     return gdf
 
 
+def _read_nencarta_nhdplus(aoi_path, fidx, log_fn=print):
+    """The AOI's reaches from the NHDPlus v2.1 flowlines the NenCarta authors use.
+
+    Those carry TOCOMID (the downstream reach, from the NHDPlus flow table),
+    which NenCarta needs for an NWM run.  None when the file cannot be read, so
+    the caller can fall back to the USGS NHD service.
+    """
+    from core.aoi_info import get_single_feature_gdf
+    from core.nencarta_data import read_nwm_flowlines
+    try:
+        lines = read_nwm_flowlines(get_single_feature_gdf(aoi_path, fidx), log_fn)
+    except Exception as exc:
+        log_fn(f"  Could not read the NHDPlus v2.1 flowlines ({type(exc).__name__}: "
+               f"{str(exc).strip().splitlines()[0][:160] if str(exc).strip() else ''}).")
+        return None
+    log_fn(f"  {len(lines)} reach(es) cross the AOI.")
+    return lines
+
+
 def prepare_arc_flowline(ctx_path, ctx: dict, source: str = "nhd",
                          user_path=None, log_fn=print, **_opts) -> dict:
     """Save the AOI's stream network as ARC's flowline shapefile.
@@ -68,10 +89,12 @@ def prepare_arc_flowline(ctx_path, ctx: dict, source: str = "nhd",
         from core.geoglows_streams import read_geoglows_streams
         clipped, geoglows_vpu = read_geoglows_streams(aoi_path, log_fn=log_fn)
     else:
-        log_fn("Downloading NHD flowlines for the AOI …")
-        # A service outage raises with its own explanation; let that through
-        # rather than replacing it with a guess about the AOI.
-        clipped, _main = lookup_nhd_flowlines_clipped(aoi_path, fidx, log_fn=log_fn)
+        clipped = _read_nencarta_nhdplus(aoi_path, fidx, log_fn)
+        if clipped is None:
+            log_fn("Downloading NHD flowlines for the AOI from the USGS service …")
+            # A service outage raises with its own explanation; let that through
+            # rather than replacing it with a guess about the AOI.
+            clipped, _main = lookup_nhd_flowlines_clipped(aoi_path, fidx, log_fn=log_fn)
     if clipped is None or clipped.empty:
         raise RuntimeError(
             f"The {source.upper()} service returned no flowlines for this AOI. "
@@ -100,10 +123,10 @@ def prepare_arc_flowline(ctx_path, ctx: dict, source: str = "nhd",
     n_ids = int(clipped[comid_col].dropna().nunique())
     log_fn(f"  Stream id column: '{comid_col}' ({n_ids} unique reach ids)")
 
-    # NenCarta walks NWM topology through COMID -> TOCOMID
-    # (get_streamids_from_source), but TOCOMID is not an NHDPlus attribute:
-    # the downstream link is carried as DnHydroseq, which points at the
-    # Hydroseq of the next reach.  Derive it, or the run has the ids but no
+    # NenCarta walks NWM topology through COMID -> TOCOMID.  The NenCarta
+    # NHDPlus file already has TOCOMID; the USGS service (fallback) and many
+    # user files do not, but carry DnHydroseq, which points at the Hydroseq of
+    # the next reach.  Derive it from that, or the run has the ids but no
     # connectivity.  0 marks a reach whose downstream neighbour is outside the
     # AOI, which is the NHD convention for a terminal reach.
     if source != "geoglows" and "TOCOMID" not in clipped.columns:

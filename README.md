@@ -40,6 +40,8 @@ FIMsim connects to the following public data services. An internet connection is
 | Land Use / Land Cover (LULC) | NLCD — USGS | USA |
 | Land Use / Land Cover (LULC) | Sentinel-2 — Esri | Global |
 | River flowlines | NHD — USGS | USA |
+| River flowlines with downstream reach IDs (ARC-Curve2Flood, NWM) | NHDPlus v2.1 — NenCarta | USA |
+| NWM return periods (ARC-Curve2Flood) | NenCarta — [HydroShare](https://www.hydroshare.org/resource/47ec7f3e6ab84aebadf451872417a324/) | USA |
 | USGS stream gages | USGS Water Services | USA |
 | Streamflow time series | NWM Retrospective — NOAA | USA · 1979 – early 2023 |
 | Streamflow, hourly nowcast | NWM Analysis & Assimilation — NOAA | USA · 2018-09-17 → today |
@@ -53,7 +55,7 @@ FIMsim connects to the following public data services. An internet connection is
 |---|---|---|
 | **[LISFLOOD-FP](https://zenodo.org/records/13121102)** | 2D raster-based | `.par` · `.bci` · `.bdy` · DEM and Manning ASCII grids |
 | **[TRITON](https://triton.ornl.gov/)** | 2D GPU-accelerated | `.cfg` · `.extbc` · `.hyg` · DEM and friction ASCII grids |
-| **ARC-Curve2Flood** | Rapid rating-curve flood mapping | NenCarta Python API · DEM · land-cover raster · Manning's n table · flowlines · streamflow |
+| **ARC-Curve2Flood** | Rapid rating-curve flood mapping, run through [NenCarta](https://github.com/jlgutenson/nencarta) | NenCarta Python API · DEM · land-cover raster · Manning's n table · flowlines · streamflow |
 | **OWP HAND-FIM** | HAND-based inundation mapping | Flood inundation maps generated directly from the AOI (HUC8 → NWM discharge → FIM) |
 
 **Get the models:** FIMsim writes the LISFLOOD-FP and TRITON input files; the
@@ -175,26 +177,26 @@ authors.
 Versions are pinned to the ones this release was verified with (for example
 `pandas 2.3.3`: pandas 3 breaks pyspark, which HAND-FIM needs). Upgrade one at your
 own risk and re-run `python -m core.deps`. `ARC`, `curve2flood` and `nencarta` are
-each pinned to a specific commit (the authors' latest as of Nov 2026). If an older
-ARC is installed, `python -m core.deps` says so and `python -m core.deps --fix`
+pinned to the authors' v2026.12.17 release (December 2026). If an older ARC or
+NenCarta is installed, `python -m core.deps` says so and `python -m core.deps --fix`
 replaces it.
 
-**ARC-Curve2Flood settings (Run step).** The default is *Recommended*: the NenCarta
-settings Joseph Gutenson (NenCarta's author) used in his own run - bank-based
-bathymetry with the bankfull power laws, the stream network moved to the thalweg,
-streams burned into the DEM, a 5 km² stream threshold - with the Kernel Weighted
-mapper (his FLDPLNpy mapper gave empty flood maps on some sites). If NenCarta cannot
-finish an AOI with them, FIMsim reruns that AOI with the *classic* settings (the
-previous default, bathymetry off) and says so in the log. Two other things happen
-automatically: a WhiteboxTools crash (an intermittent fault NenCarta itself
-documents) is retried up to three times, and the thalweg step runs with
+**ARC-Curve2Flood settings (Run step).** Three presets: *Recommended (Kernel
+Weighted)* (the default) - bank-based bathymetry, the stream network moved to the
+thalweg, streams burned into the DEM and a 5 km² stream threshold, with the Kernel
+Weighted mapper; *Classic (no bathymetry)*, FIMsim's earlier default; and *FLDPLNpy*,
+the NenCarta authors' full configuration with the FLDPLNpy mapper. If NenCarta cannot
+finish an AOI with the Recommended settings, FIMsim reruns that AOI with the Classic
+settings and says so in the log. A WhiteboxTools crash (an intermittent fault NenCarta
+itself documents) is retried up to three times, and the thalweg step runs with
 `PYTHONHASHSEED=0` because its result otherwise changes from run to run.
 
-On the 8 sites with benchmark flood extents (T2_02/04/05/06/08/09/15/17), measured
-with the critical success index (CSI, 1 = perfect): the recommended settings score
-0.51 on average against 0.41 for the classic ones, are better on 6 sites (by 0.06 to
-0.23), and fall back to the classic result on the other 2. Re-running gives
-identical rasters. These are 8 sites; check it on yours.
+**NWM runs need no API key.** The return periods NenCarta needs (rp2 … rp100) come from
+the NenCarta authors' NWM return-period table, which FIMsim downloads once (~126 MB,
+from [HydroShare](https://www.hydroshare.org/resource/47ec7f3e6ab84aebadf451872417a324/))
+into `~/Library/Caches/FIMsim` (macOS), `%LOCALAPPDATA%\FIMsim\Cache` (Windows) or
+`~/.cache/FIMsim` (Linux); set `FIMSIM_DATA_DIR` to use another folder. A table of your
+own can be chosen in the Run step.
 
 ---
 
@@ -216,4 +218,17 @@ Each walkthrough includes a screenshot of every step and states the expected res
 (detected river, USGS gage, generated files) so you can verify your installation is
 working correctly.
 
+---
 
+## Contributors
+
+### ARC-Curve2Flood
+
+The ARC-Curve2Flood workflow in FIMsim is co-authored by:
+
+- **Joseph Gutenson** ([@jlgutenson](https://github.com/jlgutenson)) — NenCarta; ARC-Curve2Flood workflow, settings and input datasets
+- **Ricky Rosas** (Brigham Young University) — NenCarta
+
+FIMsim runs ARC-Curve2Flood through [NenCarta](https://github.com/jlgutenson/nencarta),
+which drives [ARC](https://github.com/MikeFHS/automated-rating-curve) (rating curves)
+and [Curve2Flood](https://github.com/MikeFHS/curve2flood) (flood mapping).

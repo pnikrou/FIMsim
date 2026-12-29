@@ -78,11 +78,9 @@ DEFAULT_BATHY_ARGS = {
     "Stream_Slope_Method": "local_average_corrected",
 }
 
-# NenCarta's own built-in defaults for the power-law bankfull regression
-# (nencarta/core/defaults.py, verified against the installed 0.3.0 package —
-# also the exact values Follum Hydrologic Solutions' Joseph Gutenson gave us
-# by email on 2026-09-18 to fix ARC-Curve2Flood's under-prediction, sourced
-# from Table 7 of https://onlinelibrary.wiley.com/doi/abs/10.1111/1752-1688.12540).
+# NenCarta's built-in defaults for the power-law bankfull regression
+# (nencarta/core/defaults.py): Table 7 of Bieger et al. (2015), JAWRA,
+# https://onlinelibrary.wiley.com/doi/abs/10.1111/1752-1688.12540.
 # Width values apply to all runs; depth values require the bathymetry switch.
 POWER_LAW_BATHY_DEFAULTS = {
     "coefficient_depth": 0.27,
@@ -320,18 +318,13 @@ def build_watershed(
         raise NenCartaError(
             f"streamflow_source must be one of {', '.join(STREAMFLOW_SOURCES)} "
             f"— got {streamflow_source!r}.")
-    # NenCarta demands nwm_api_key for an NWM source whatever else is set:
-    # process_watershed validates it (main.py :: validate_nwm_api_key) before it
-    # reads floodmap_mode, so supplying user_flow_files does NOT excuse it.  Nor
-    # would it want to — the flow files replace NenCarta's forecast download,
-    # while the key also buys the rp2/rp100 return periods the bathymetry step
-    # asks nwm-api.ciroh.org for.  Refusing here beats writing a JSON that dies
-    # at the CLI's first check with nothing produced.
-    if src.upper().startswith("NWM") and not nwm_api_key:
+    # NenCarta needs NWM return periods (rp2 ... rp100_premium) for the
+    # bathymetry and high-flow fields.  With reanalysis_file it reads them from
+    # that table; only without one would it ask the NWM API, which needs a key.
+    if src.upper().startswith("NWM") and not (reanalysis_file or nwm_api_key):
         raise NenCartaError(
-            "NWM needs a CIROH API key — NenCarta refuses to start without "
-            "one, and its bathymetry step asks nwm-api.ciroh.org for the "
-            "return periods. Enter it in the Streamflow step, or use GEOGLOWS.")
+            "NWM needs the return-period table (reanalysis_file) - FIMsim "
+            "normally downloads it before the run.")
     if mapper not in ALL_MAPPERS:
         raise NenCartaError(
             f"mapper must be one of {ALL_MAPPERS} — got {mapper!r}.")
@@ -393,7 +386,7 @@ def build_watershed(
     }
     if src == "GEOGLOWS" and geoglows_vpu not in (None, ""):
         w["geoglows_vpu"] = int(geoglows_vpu)
-    if src.upper().startswith("NWM"):
+    if src.upper().startswith("NWM") and nwm_api_key:
         w["nwm_api_key"] = nwm_api_key
 
     # The two flow fields ARC reads have GEOGLOWS-only defaults.  NenCarta's

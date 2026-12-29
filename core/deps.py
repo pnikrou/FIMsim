@@ -288,6 +288,25 @@ def _old_arc() -> List[Tuple[str, str, str]]:
     return []
 
 
+# The first NenCarta release that reads NWM return periods from a local table
+# (reanalysis_file) without asking for an NWM API key - FIMsim relies on that.
+NENCARTA_MIN_VERSION = "2026.12.17"
+
+
+def _old_nencarta() -> List[Tuple[str, str, str]]:
+    """NenCarta installed, but older than the release FIMsim's NWM runs need."""
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        from packaging.version import Version
+        if Version(version("nencarta")) < Version(NENCARTA_MIN_VERSION):
+            return [("nencarta", "nencarta",
+                     f"ARC-Curve2Flood mode (installed NenCarta is older than "
+                     f"{NENCARTA_MIN_VERSION}, which NWM runs without an API key need)")]
+    except (PackageNotFoundError, ValueError, ImportError):
+        pass
+    return []
+
+
 def _old_fimserve() -> List[Tuple[str, str, str]]:
     """fimserve installed, but too old for NWM Analysis & Assimilation (< 0.2.11)."""
     if fimserve_has_ana() is False:
@@ -306,7 +325,7 @@ def check(log_fn=None, deep: bool = False):
     """
     req = _missing(_REQUIRED)
     opt = (_missing(_PER_FEATURE) + _missing_binaries() + _old_arc()
-           + _old_fimserve())
+           + _old_nencarta() + _old_fimserve())
     if deep:
         opt = opt + _broken_imports(opt) + _failed_smoke()
     s3 = s3_stack_problems()

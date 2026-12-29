@@ -5,12 +5,11 @@ Multi-AOI controller matching the other steps:
   * >1 AOIs → accordion of AOIArcRunCard widgets (Edit / Remove chrome)
               with "Apply current AOI's settings to all".
 
-Per AOI it assembles the inputs (DEM, LandCover, Manning table, streams, flow
-file) into the layout ARC expects, then runs the full pipeline in-app:
-Process_ARC_Geospatial_Data → Arc().run() → Curve2Flood.  Clicking a finished
-AOI previews its flood-inundation raster.
+Per AOI it passes the inputs (DEM, streams, flow files) and these settings to
+NenCarta, which runs ARC and Curve2Flood.  Clicking a finished AOI previews its
+flood-inundation raster.
 
-All options are real switches of the two tools (verified in their source):
+Main options (NenCarta watershed keys):
   * mapper                        — Curve2Flood flood-spreading algorithm
   * Make_Output_GPKG              — also save the flood map as GeoPackage
   * dem_flattens_rivers           — interpretation of the DEM's river surfaces
@@ -45,11 +44,10 @@ _MAPPERS = [
 ]
 
 
-# Historical settings from the 2026-10-20 screen-share, kept for the
-# recommended Kernel Weighted preset. The exact FLDPLNpy preset below uses
-# Joseph's subsequently supplied NenCarta configuration.
-# "bathy_args" and "extra" have no widget here: they travel with the preset.
-_JOSEPH_SETTINGS = {
+# NenCarta settings shared by the Recommended and FLDPLNpy presets (from the
+# NenCarta authors).  "bathy_args" and "extra" have no widget here: they travel
+# with the preset.
+_BASE_SETTINGS = {
     "find_banks_based_on_landcover": False,
     "bathy_use_banks": True,
     "disable_bathymetry": False,
@@ -87,24 +85,24 @@ _CLASSIC_SETTINGS = {
 
 # The first entry is the default.  Custom is only ever a state (a preset the user
 # then edited), never something to apply.
-_PRESET_RECOMMENDED = "Recommended: Joseph's settings, Kernel Weighted mapper"
-_PRESET_CLASSIC = "FIMsim classic settings (bathymetry off)"
-_PRESET_JOSEPH_EXACT = "Joseph's settings exactly as he ran them (FLDPLNpy mapper)"
-_PRESET_CUSTOM = "Custom (edited)"
+_PRESET_RECOMMENDED = "Recommended (Kernel Weighted)"
+_PRESET_CLASSIC = "Classic (no bathymetry)"
+_PRESET_FLDPLN = "FLDPLNpy"
+_PRESET_CUSTOM = "Custom"
 _PRESETS = {
     # "fallbacks": override dicts tried in order when NenCarta cannot finish with
     # these settings (see core.arc_orchestrate._run_fallbacks).
     _PRESET_RECOMMENDED: {
-        **_JOSEPH_SETTINGS, "mapper": "Curve2Flood-Kernel Weighted",
-        "fallbacks": [{"label": "the FIMsim classic settings", **_CLASSIC_SETTINGS}],
+        **_BASE_SETTINGS, "mapper": "Curve2Flood-Kernel Weighted",
+        "fallbacks": [{"label": "the Classic settings", **_CLASSIC_SETTINGS}],
     },
     _PRESET_CLASSIC: dict(_CLASSIC_SETTINGS),
-    _PRESET_JOSEPH_EXACT: {
-        **_JOSEPH_SETTINGS,
+    _PRESET_FLDPLN: {
+        **_BASE_SETTINGS,
         "mapper": "Curve2Flood-FLDPLNpy",
         "make_wse_maps": False,
-        # These saved preset keys become arc_args when the JSON is written.
-        # Bank settings are assumed by the preset; power laws remain editable.
+        # These become NenCarta's arc_args.  Bank-based bathymetry is part of
+        # the preset; the power laws remain editable.
         "bathy_args": {
             "Depth_Varying_N": True,
             "shallow_factor": 4.83,
@@ -130,18 +128,15 @@ _PRESETS = {
             "VDT_Database_NumIterations": 15,
         },
         "extra": {
-            **_JOSEPH_SETTINGS["extra"],
-            # Domain paths, event dates and streamflow selection still come
-            # from the project/input steps; the flow statistics file is part
-            # of this supplied preset.
+            **_BASE_SETTINGS["extra"],
+            # Domain paths, event dates and streamflow come from the earlier
+            # steps.  The return-period table, lakes and ocean files are chosen
+            # below the presets (blank return-period file = automatic).
             "representative_cross_section_creation": False,
             "make_representative_cross_section_file": False,
             "buffer": False,
             "streams_as_parquet": False,
             "specified_highflow_field": "rp100_premium",
-            "reanalysis_file": "D:/Gutenson_ERDC/2022_Microhydro/Streamflow_Data/NWM/NWM_return_period_data.csv",
-            "lakes": "C:/Users/jlgut/OneDrive/Desktop/nencarta_libraries/data/all_lakes_filtered_trimmed_tiled.gpkg",
-            "ocean": "C:/Users/jlgut/OneDrive/Desktop/nencarta_libraries/data/World_Seas_IHO_v3_tiled.gpkg",
             "remove_old_forecast_files": False,
             "relocate_misplaced_streams": True,
             "minimize_output_files": True,
@@ -191,8 +186,8 @@ class ArcRunConfigPanel(QWidget):
         self._extra = {}          # NenCarta keys with no widget (set by a preset)
         self._bathy_args = {}
         self._fallbacks = []      # settings to retry with if NenCarta cannot finish
-        self._find_banks_based_on_landcover = _JOSEPH_SETTINGS["find_banks_based_on_landcover"]
-        self._bathy_use_banks = _JOSEPH_SETTINGS["bathy_use_banks"]
+        self._find_banks_based_on_landcover = _BASE_SETTINGS["find_banks_based_on_landcover"]
+        self._bathy_use_banks = _BASE_SETTINGS["bathy_use_banks"]
         self._baselines = {}      # what each preset's config looks like once applied
         self._applying = True     # no edits until construction is done
         layout = QVBoxLayout(self)
@@ -208,23 +203,19 @@ class ArcRunConfigPanel(QWidget):
         preset_row.addWidget(QLabel("Settings:"))
         self._preset = QComboBox()
         self._preset.addItems([*_PRESETS, _PRESET_CUSTOM])
-        self._preset.setFixedWidth(440)
+        self._preset.setFixedWidth(300)
         self._preset.setToolTip(
-            "Recommended = the settings Joseph Gutenson (NenCarta author) used "
-            "in his own NenCarta-GUI run (screen-share, 2026-10-20): bank-based "
-            "bathymetry with the bankfull power laws, the stream network moved "
-            "to the thalweg, streams burned into the DEM and a 5 km² stream "
-            "threshold - with the Kernel Weighted mapper, because his FLDPLNpy "
-            "mapper gave empty flood maps on some sites. If NenCarta cannot "
-            "finish with them, FIMsim reruns the AOI with the classic settings "
-            "and says so in the log.\n\n"
-            "Classic = what FIMsim used before (bathymetry switched off).\n\n"
-            "Joseph's exact FLDPLNpy preset = the supplied NenCarta configuration, "
-            "with depth-varying roughness, subcell channels, standard-step and "
-            "valley sections, a 0.25 km² stream threshold, the specified NWM "
-            "return-period CSV, and depth and water-surface-elevation maps. "
-            "The DEM, streamflow and event date come from your input steps.\n\n"
-            "Needs ARC 67308c1 or newer (the power laws).")
+            "Recommended: bank-based bathymetry, the stream network moved to "
+            "the thalweg, streams burned into the DEM and a 5 km² stream "
+            "threshold, with the Kernel Weighted mapper. If NenCarta cannot "
+            "finish an AOI with these settings, FIMsim reruns it with the "
+            "Classic settings and says so in the log.\n\n"
+            "Classic: bathymetry switched off (FIMsim's earlier default).\n\n"
+            "FLDPLNpy: the NenCarta authors' full configuration with the "
+            "FLDPLNpy mapper - depth-varying roughness, subcell channels, "
+            "standard-step and valley sections and a 0.25 km² stream "
+            "threshold.\n\n"
+            "The DEM, streamflow and event date always come from the earlier steps.")
         self._preset.activated.connect(self._on_preset_chosen)
         preset_row.addWidget(self._preset)
         preset_row.addStretch()
@@ -286,14 +277,10 @@ class ArcRunConfigPanel(QWidget):
         self._power_laws.setToolTip(
             "Estimate the channel-forming (bankfull) depth from a "
             "regionalized hydraulic-geometry power law instead of NenCarta's "
-            "own bank-elevation search. Joseph's presets assume bank-based "
-            "bathymetry. Defaults are "
-            "Table 7 of Bieger et al. (2015), JAWRA — the same coefficients "
-            "Joseph Gutenson (NenCarta author) recommended by email.\n\n"
+            "own bank-elevation search. Defaults are Table 7 of Bieger et al. "
+            "(2015), JAWRA.\n\n"
             "Needs ARC 67308c1 (Sep 2026) or newer: earlier ARC versions "
-            "(FIMsim's pin until Nov 2026 was 522d591) never read these "
-            "coefficients and silently ignored them - the output was "
-            "pixel-identical to plain bank-elevation bathymetry.")
+            "ignore these coefficients.")
         self._power_laws.toggled.connect(self._on_bathy_toggled)
         self._coef_spins = {}
         for name, title, coefficients in (
@@ -330,28 +317,26 @@ class ArcRunConfigPanel(QWidget):
             "Disable bathymetry entirely  (disable_bathymetry)")
         self._disable_bathy.setChecked(True)
         self._disable_bathy.setToolTip(
-            "Turn off ARC/Curve2Flood/FloodSpreader bathymetry estimation "
-            "altogether (the classic FIMsim setting). In a 5-AOI benchmark "
-            "against real flood-extent imagery (T2_05/08/09/15/17, Sep 2026) "
-            "it beat both the plain default and bank-only bathymetry (mean CSI "
-            "0.35 vs. 0.27 vs. 0.26). Overrides the two options above when "
-            "checked.\n\n"
-            "Known fault of ARC 67308c1 and newer: with this on, ARC stops "
-            "with KeyError: '' on some sites (T2_06, T2_09, T2_17 of the "
-            "8 tested) - which is why the recommended settings do not use it.")
+            "Turn off bathymetry estimation altogether (the Classic setting). "
+            "When checked it overrides the bank and power-law options.")
         self._disable_bathy.toggled.connect(self._on_bathy_toggled)
         input_layout.addWidget(self._disable_bathy)
 
         self._on_bathy_toggled()
 
-        input_layout.addWidget(QLabel("Reanalysis flow file (required):"))
+        input_layout.addWidget(QLabel("Return-period flow file (optional) (reanalysis_file):"))
         reanalysis_row = QHBoxLayout()
         self._reanalysis_file = QLineEdit()
-        self._reanalysis_file.setPlaceholderText("Leave blank to retrieve flow statistics automatically")
+        self._reanalysis_file.setPlaceholderText(
+            "Leave blank to use the standard return periods (NWM or GEOGLOWS)")
         self._reanalysis_file.setClearButtonEnabled(True)
         self._reanalysis_file.setToolTip(
-            "CSV or Parquet flow statistics file passed to NenCarta as reanalysis_file. "
-            "Leave blank to let NenCarta retrieve the statistics.")
+            "CSV or Parquet table of flow statistics (rp2 ... rp100, "
+            "rp100_premium) passed to NenCarta as reanalysis_file.\n\n"
+            "Blank: for NWM, FIMsim downloads the NenCarta NWM return-period "
+            "table once (~126 MB, HydroShare) and reuses it - no API key is "
+            "needed. For GEOGLOWS, NenCarta reads the public GEOGLOWS return "
+            "periods.")
         self._reanalysis_file.textChanged.connect(lambda *_: self.config_changed.emit())
         reanalysis_row.addWidget(self._reanalysis_file, 1)
         self._reanalysis_browse = QPushButton("Browse…")
@@ -518,7 +503,7 @@ class ArcRunConfigPanel(QWidget):
 
     def _browse_reanalysis_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select reanalysis flow file", self._reanalysis_file.text().strip(),
+            self, "Select return-period flow file", self._reanalysis_file.text().strip(),
             "Flow statistics (*.csv *.parquet);;CSV files (*.csv);;Parquet files (*.parquet);;All files (*)",
         )
         if path:
@@ -550,7 +535,7 @@ class ArcRunConfigPanel(QWidget):
             "specified_bathyflow_field": self._baseflow_field.text().strip() or "rp2",
             "disable_bathymetry": self._disable_bathy.isChecked(),
             "use_power_laws_for_bathymetry": self._power_laws.isChecked(),
-            "clean_dem": _JOSEPH_SETTINGS["clean_dem"],
+            "clean_dem": _BASE_SETTINGS["clean_dem"],
             "make_depth_maps":   self._depth.isChecked(),
             "make_wse_maps":     self._wse.isChecked(),
             "make_velocity_maps": self._vel.isChecked(),
@@ -590,8 +575,8 @@ class ArcRunConfigPanel(QWidget):
         self._extra.pop("clean_dem", None)
         self._find_banks_based_on_landcover = bool(cfg.get(
             "find_banks_based_on_landcover", cfg.get("use_land_cover_to_find_banks",
-                                                     _JOSEPH_SETTINGS["find_banks_based_on_landcover"])))
-        self._bathy_use_banks = bool(cfg.get("bathy_use_banks", _JOSEPH_SETTINGS["bathy_use_banks"]))
+                                                     _BASE_SETTINGS["find_banks_based_on_landcover"])))
+        self._bathy_use_banks = bool(cfg.get("bathy_use_banks", _BASE_SETTINGS["bathy_use_banks"]))
         flattening = cfg.get("dem_flattens_rivers", self._extra.pop("dem_flattens_rivers", "auto"))
         if isinstance(flattening, bool):
             flattening = "yes" if flattening else "no"

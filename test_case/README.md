@@ -309,7 +309,8 @@ every stream reach, Curve2Flood spreads that hour's discharge over the terrain, 
 get the flood map directly. The model is steady-state — one discharge per reach gives
 one flood map for the chosen time.
 
-*Before you start:* NWM streamflow needs a free CIROH API key (Step 5 asks for it once).
+No API key is needed: the first NWM run downloads the NWM return-period table
+(~126 MB) once and reuses it.
 
 ### Step 1 — Project
 
@@ -354,8 +355,10 @@ written in **EPSG:4326** (the preview's *Resolution* row reads 0.00 × 0.00 m be
 ARC builds a rating curve for **every** reach, so this step downloads the whole stream
 network, not just the main river. Pick the source that matches the streamflow you will
 use in Step 5. NWM discharge is keyed on NHDPlus reach IDs (COMID), so select
-**Download from NHDPlus (for NWM)** — the alternatives are **Download GEOGLOWS v2 (for
-NenCarta)** and **I have a stream shapefile**:
+**Download from NHDPlus (for NWM)** — it reads the reaches covering the AOI, with their
+downstream reach IDs (TOCOMID), from the NHDPlus v2.1 flowlines used by NenCarta. The
+alternatives are **Download GEOGLOWS v2 (for NenCarta)** and **I have a stream
+shapefile**:
 
 ![Step 4 — Flowline source options](images/arc_04_flowline_source.png)
 
@@ -388,9 +391,7 @@ Set **Date & hour (UTC)** to `2019-09-19 17:00` and click **Build flow file**:
 
 ![Step 5 — Event date and Build flow file](images/arc_09_streamflow_date.png)
 
-The first time you use NWM, FIMsim asks for a free **CIROH API key** (request one at
-hub.ciroh.org → NWM BigQuery API). It is saved once and used for the return-period
-data; the discharge itself is read from public NOAA sources.
+The discharge is read from public NOAA sources; no API key is needed.
 
 **Expected:** the flow file for the 24 reaches at 17:00 UTC
 (`arc-files/flow_series/flow_20190919_1700.csv`) and a green message, *Streamflow step
@@ -398,26 +399,21 @@ finished*, telling you to click **Next step ▶**.
 
 ### Step 6 — Run
 
-Keep the default settings (**Recommended** in the *Settings* box at the top of the step)
-and click **Run ARC-Curve2Flood**. FIMsim writes the NenCarta configuration and runs ARC
-and Curve2Flood; this takes several minutes.
+Keep the default settings (**Recommended (Kernel Weighted)** in the *Settings* box at
+the top of the step) and click **Run ARC-Curve2Flood**. FIMsim passes the settings to
+NenCarta, which runs ARC and Curve2Flood; this takes several minutes. On the first NWM
+run FIMsim also downloads the NWM return-period table (~126 MB) once.
 
-**Expected:** the preview shows the flood inundation along the Big Sioux River, with
-depths up to about **6.2 m** (colour bar) and roughly **32 km²** flooded on the 10 m
-output grid. The maps are written to `nencarta-output/T2_04/FloodMap/` —
-`…_ARC_FloodDepth_flow_20190919_1700.tif` (depth) and
-`…_ARC_Flood_flow_20190919_1700.tif` (extent) — and re-projected to the AOI's UTM zone
-as `FloodMaps/depth_2019-09-19_1700.tif` and `FloodMaps/FIM_2019-09-19_1700.tif`.
-
-For this AOI the log reports that NenCarta could not finish with the recommended
-settings (*No stream geometries remain after conflation*) and that FIMsim reran it with
-the **FIMsim classic settings**. This is expected; the map shown is the result of that
-rerun.
+**Expected:** the preview shows the flood extent along the Big Sioux River, about
+**8.4 km²** flooded on the 10 m output grid. The map is written to
+`nencarta-output/T2_04/FloodMap/` as `…_ARC_Flood_flow_20190919_1700.tif` (extent) and
+re-projected to the AOI's UTM zone as `FloodMaps/FIM_2019-09-19_1700.tif`. To also get
+a depth map, tick **Water-depth maps** under *Output Settings* before running.
 
 ![Step 6 — Flood map](images/arc_10_run_result.png)
 
 The project folder now holds the complete run — `DEM_T2_04.tif`, `arc-files/` (flowline
-and flow file), `nencarta.json`, `nencarta-output/` (ARC rating curves and flood maps)
+and flow file), `nencarta-output/` (ARC rating curves and flood maps)
 and `FloodMaps/` — ready to open in QGIS or ArcGIS.
 
 </details>

@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QGroupBox, QProgressBar, QScrollArea, QStackedWidget, QMessageBox,
     QComboBox, QDateEdit, QDateTimeEdit, QDoubleSpinBox, QSpinBox, QCheckBox,
-    QLineEdit, QRadioButton, QButtonGroup, QInputDialog,
+    QRadioButton, QButtonGroup,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QDate, QDateTime, QTime
@@ -36,12 +36,6 @@ _F_CYCLES = ["Auto", "00", "06", "12", "18"]
 
 
 # ── Config panel (shared by single-AOI page and each card) ────────────────────
-
-# The key is stored and read by the backend (core/api_keys.py), because the RUN
-# is what needs it.  The panel only offers a place to type it the first time.
-from core.api_keys import (load_nwm_api_key as _load_api_key,
-                           save_nwm_api_key as _save_api_key)
-
 
 class ArcFlowConfigPanel(QWidget):
     """NenCarta streamflow settings for ONE AOI.
@@ -224,21 +218,6 @@ class ArcFlowConfigPanel(QWidget):
         fv.addLayout(f3)
         layout.addWidget(self._fore_box)
 
-        # ── 4. API key: a GLOBAL credential, not a per-AOI setting ───────────
-        # It is the same key for every AOI, so it is stored once (QSettings)
-        # and only surfaced here when NWM is selected and none is saved yet.
-        self._key_row = QWidget()
-        kr = QHBoxLayout(self._key_row)
-        kr.setContentsMargins(0, 0, 0, 0)
-        self._key_lbl = QLabel("")
-        self._key_lbl.setWordWrap(True)
-        self._key_lbl.setStyleSheet("font-size:11px;")
-        kr.addWidget(self._key_lbl, 1)
-        self._key_btn = QPushButton("Set NWM API key…")
-        self._key_btn.clicked.connect(self._ask_for_key)
-        kr.addWidget(self._key_btn)
-        layout.addWidget(self._key_row)
-
         self._note = QLabel("")
         self._note.setWordWrap(True)
         self._note.setStyleSheet("color:#718096; font-size:11px;")
@@ -247,18 +226,6 @@ class ArcFlowConfigPanel(QWidget):
         self._on_changed()
 
     # ── behaviour ────────────────────────────────────────────────────────────
-
-    def _ask_for_key(self):
-        """Ask once, store globally.  Every AOI then uses the same key."""
-        cur = _load_api_key()
-        text, ok = QInputDialog.getText(
-            self, "NWM API key",
-            "CIROH key for nwm-api.ciroh.org (used only for NWM return "
-            "periods).\nRequest one at hub.ciroh.org → NWM BigQuery API.",
-            QLineEdit.EchoMode.Password, cur)
-        if ok:
-            _save_api_key(text.strip())
-            self._on_changed()
 
     def _src_key(self) -> str:
         return "NWM" if self._src_combo.currentData() == "NWM" else "GEOGLOWS"
@@ -292,18 +259,6 @@ class ArcFlowConfigPanel(QWidget):
         # alike: both are hourly records read for a past time or period.
         self._retro_box.setVisible(not is_fore)
         self._fore_box.setVisible(is_fore)
-        # Once a key is stored FIMsim just uses it, so the row disappears —
-        # it is only shown when NWM is selected and nothing is saved yet, which
-        # is the one moment the user has to do something about it.
-        needs_key = (src == "NWM" and not _load_api_key())
-        self._key_row.setVisible(needs_key)
-        if needs_key:
-            self._key_lbl.setText(
-                "<span style='color:#c53030;'>No NWM API key saved</span> "
-                "<span style='color:#718096;'>— needed once, for the return "
-                "periods (rp2 / rp100). Request one at hub.ciroh.org.</span>")
-            self._key_btn.setText("Set NWM API key…")
-
         # retrospective sub-choice
         is_dur = (self._period.currentData() == "duration")
         self._dur_box.setVisible(is_dur)
@@ -452,10 +407,6 @@ class ArcFlowConfigPanel(QWidget):
                 dt = self._spec_dt.dateTime()
                 cfg["forensic_forecast_date"] = dt.toString("yyyyMMdd")
                 cfg["forensic_forecast_hour"] = dt.time().hour()
-
-        key = _load_api_key()
-        if key:
-            cfg["nwm_api_key"] = key
         return cfg
 
     def set_config(self, cfg: dict):
@@ -491,9 +442,6 @@ class ArcFlowConfigPanel(QWidget):
         rng = str(cfg.get("streamflow_source", "")).replace("NWM_", "").replace("_range", "range")
         if rng in ("shortrange", "mediumrange", "longrange"):
             self._fc_range.setCurrentText(rng)
-        # A key arriving in a saved project is stored globally, not shown.
-        if cfg.get("nwm_api_key") and not _load_api_key():
-            _save_api_key(str(cfg["nwm_api_key"]))
         self._on_changed()
 
 

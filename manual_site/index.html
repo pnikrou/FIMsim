@@ -1310,17 +1310,17 @@
             <tr>
               <td>4. Flowline</td>
               <td>Pick the flowline source that matches the streamflow source &mdash; Download from NHDPlus (for NWM) in the example &mdash; and click Prepare Flowline.</td>
-              <td>The whole clipped network is saved, not just the main river: ARC builds a rating curve for <em>every</em> reach. NWM needs the NHDPlus flowline (COMID); GEOGLOWS needs the GEOGLOWS one (LINKNO).</td>
+              <td>The whole clipped network is saved, not just the main river: ARC builds a rating curve for <em>every</em> reach. NWM needs the NHDPlus flowline (COMID, with TOCOMID for the downstream reach &mdash; read from the NHDPlus v2.1 flowlines used by NenCarta); GEOGLOWS needs the GEOGLOWS one (LINKNO).</td>
             </tr>
             <tr>
               <td>5. Streamflow</td>
               <td>Choose NWM or GEOGLOWS and the data record: Retrospective (NWM 1979&ndash;2023-02-01), or &mdash; for later dates &mdash; Analysis &amp; Assimilation (NWM, 2018-09-17&ndash;today) or Forecast. Then pick Specific time (one flood map) or Duration (one map per timestep), set the date and hour (UTC) &mdash; 2019-09-19 17:00 in the example &mdash; and click Build flow file.</td>
-              <td>NWM needs a free CIROH API key, asked for once. FIMsim warns when the date is outside the selected record, and tells you when the step has finished &mdash; then click Next step. GEOGLOWS has no Analysis &amp; Assimilation record.</td>
+              <td>No API key is needed. FIMsim warns when the date is outside the selected record, and tells you when the step has finished &mdash; then click Next step. GEOGLOWS has no Analysis &amp; Assimilation record.</td>
             </tr>
             <tr>
               <td>6. Run</td>
               <td>Keep the default settings and click Run ARC-Curve2Flood.</td>
-              <td>Settings: Recommended (Joseph Gutenson's NenCarta settings with the Kernel Weighted mapper; if NenCarta cannot finish an AOI, FIMsim reruns it with the classic settings and says so in the log), FIMsim classic settings, or Joseph's settings exactly as he ran them (FLDPLNpy mapper). The run can take several minutes per AOI.</td>
+              <td>Settings: Recommended (Kernel Weighted mapper; if NenCarta cannot finish an AOI, FIMsim reruns it with the Classic settings and says so in the log), Classic (no bathymetry) or FLDPLNpy. For NWM, FIMsim downloads the NWM return-period table (~126 MB) once and reuses it. The run can take several minutes per AOI.</td>
             </tr>
           </tbody>
         </table>

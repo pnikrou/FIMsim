@@ -90,6 +90,17 @@ class ArcFlowlineConfigPanel(QWidget):
         self._gg_note.setStyleSheet("color:#718096; font-size:11px;")
         layout.addWidget(self._gg_note)
 
+        self._nhd_note = QLabel(
+            "★ Reads the reaches covering this AOI from the NHDPlus v2.1 "
+            "flowlines used by NenCarta for NWM runs (<b>COMID</b> / "
+            "<b>TOCOMID</b>). Only the AOI's reaches are read — nothing large "
+            "is downloaded. If that file cannot be reached, FIMsim uses the "
+            "USGS NHD service instead."
+        )
+        self._nhd_note.setWordWrap(True)
+        self._nhd_note.setStyleSheet("color:#718096; font-size:11px;")
+        layout.addWidget(self._nhd_note)
+
         self._on_src_changed()
 
     def _on_src_changed(self, *_):
@@ -98,6 +109,7 @@ class ArcFlowlineConfigPanel(QWidget):
         self._file_row.setVisible(is_user)
         self._note.setVisible(is_user)
         self._gg_note.setVisible(src == "geoglows")
+        self._nhd_note.setVisible(src == "nhd")
         self.config_changed.emit()
 
     def _on_browse(self):

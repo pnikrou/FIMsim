@@ -1,8 +1,8 @@
 """NWM discharge for ARC-Curve2Flood, from the same public sources FIMserv uses.
 
-NenCarta's own NWM path calls a CIROH-gated API and refuses to run without
-``nwm_api_key``.  The DATA, though, is open — FIMserv (OWP HAND-FIM) fetches it
-with no credentials at all:
+NenCarta's own NWM path gets its streamflow from an API that needs a key.  The
+DATA, though, is open — FIMserv (OWP HAND-FIM) fetches it with no credentials
+at all:
 
     retrospective : s3://noaa-nwm-retrospective-3-0-pds/CONUS/zarr/chrtout.zarr
                     (anonymous; hourly, 1979-02-01 → 2023-02-01,
@@ -15,10 +15,9 @@ through its own ``user_flow_files`` input, which keeps the *event* discharge off
 the CIROH API — whose forecast endpoint returns "Internal Server Error" for
 dates the public mirror serves perfectly well.
 
-That does NOT remove the key.  NenCarta validates ``nwm_api_key`` for any NWM
-source before it reads ``floodmap_mode`` at all, and its bathymetry step asks
-nwm-api.ciroh.org for the rp2/rp100 return periods it sizes channels with.  An
-NWM run still needs a working key; see ``core/api_keys.py``.
+The rp2/rp100 return periods NenCarta sizes channels with come from the
+NenCarta authors' NWM return-period table, passed as ``reanalysis_file`` (see
+``core/nencarta_data.py``), so an NWM run needs no key at all.
 
 ``feature_id`` in NWM IS the NHD COMID, so the flowline for these runs must be
 the NHDPlus one (NenCarta reads COMID/TOCOMID for NWM, LINKNO/DSLINKNO for
