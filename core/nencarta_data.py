@@ -115,6 +115,26 @@ def _remote_vector_env():
                 os.environ[k] = v
 
 
+def _host_refusal():
+    """A short reason when the flowline host answers with a page instead of the file.
+
+    Google Drive does this once a file's daily download quota is used up; the
+    file is readable again later.  None when no such page is seen.
+    """
+    try:
+        import requests
+        with requests.get(NWM_FLOWLINES_URL, stream=True, timeout=30) as r:
+            if "text/html" not in r.headers.get("content-type", ""):
+                return None
+            head = next(r.iter_content(8192), b"").decode("utf-8", "replace")
+    except Exception:
+        return None
+    if "quota exceeded" in head.lower():
+        return ("Google Drive's download limit for the NHDPlus v2.1 flowlines file "
+                "has been reached; it is usually lifted within 24 hours")
+    return "the file host returned a web page instead of the file"
+
+
 def read_nwm_flowlines(aoi_gdf, log_fn=print):
     """The NHDPlus v2.1 reaches (with TOCOMID) clipped to ``aoi_gdf``.
 
@@ -126,9 +146,15 @@ def read_nwm_flowlines(aoi_gdf, log_fn=print):
     aoi = aoi_gdf[["geometry"]]
     bbox = tuple(aoi.to_crs(NWM_FLOWLINES_CRS).total_bounds)
     log_fn("Reading the NHDPlus v2.1 flowlines (COMID / TOCOMID) for the AOI …")
-    with _remote_vector_env():
-        lines = gpd.read_file(f"/vsicurl/{NWM_FLOWLINES_URL}", bbox=bbox,
-                              engine="pyogrio")
+    try:
+        with _remote_vector_env():
+            lines = gpd.read_file(f"/vsicurl/{NWM_FLOWLINES_URL}", bbox=bbox,
+                                  engine="pyogrio")
+    except Exception as exc:
+        reason = _host_refusal()
+        if reason:
+            raise RuntimeError(reason) from exc
+        raise
     if lines.crs is None:
         lines = lines.set_crs(NWM_FLOWLINES_CRS)
     if lines.empty:

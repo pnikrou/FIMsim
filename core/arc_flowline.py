@@ -53,8 +53,10 @@ def _read_nencarta_nhdplus(aoi_path, fidx, log_fn=print):
     try:
         lines = read_nwm_flowlines(get_single_feature_gdf(aoi_path, fidx), log_fn)
     except Exception as exc:
-        log_fn(f"  Could not read the NHDPlus v2.1 flowlines ({type(exc).__name__}: "
-               f"{str(exc).strip().splitlines()[0][:160] if str(exc).strip() else ''}).")
+        msg = str(exc).strip().splitlines()[0][:160] if str(exc).strip() else ""
+        if not isinstance(exc, RuntimeError):
+            msg = f"{type(exc).__name__}: {msg}"
+        log_fn(f"  Could not read the NHDPlus v2.1 flowlines ({msg}).")
         return None
     log_fn(f"  {len(lines)} reach(es) cross the AOI.")
     return lines
