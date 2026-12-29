@@ -222,11 +222,10 @@ working correctly.
 
 ## Contributors
 
-### ARC-Curve2Flood
+The flood mapping model workflows in FIMsim are co-authored by:
 
-The ARC-Curve2Flood workflow in FIMsim is co-authored by:
-
-| Name | Affiliation | Email | Contribution |
-|---|---|---|---|
-| **Joseph Gutenson** | Follum Hydrologic Solutions | joseph@follumhydro.com | NenCarta; ARC-Curve2Flood workflow, settings and input datasets |
-| **Ricky Rosas** | Brigham Young University | lrr43@student.byu.edu | NenCarta |
+| Name | Affiliation | Email | Model | Contribution |
+|---|---|---|---|---|
+| **Joseph Gutenson** | Follum Hydrologic Solutions | joseph@follumhydro.com | ARC-Curve2Flood | NenCarta; ARC-Curve2Flood workflow, settings and input datasets |
+| **Ricky Rosas** | Brigham Young University | lrr43@student.byu.edu | ARC-Curve2Flood | NenCarta |
+| **Supath Dhital** | University of Alabama | sdhital@crimson.ua.edu | OWP HAND-FIM | FIMserv; OWP HAND-FIM workflow |
