@@ -81,7 +81,6 @@ dependencies:
   - fastparquet=2026.5.0
   - geojson=3.3.0
   - cython=3.2.9
-  - whitebox=2.3.6
 
   # HTTP / networking
   - requests=2.34.2
