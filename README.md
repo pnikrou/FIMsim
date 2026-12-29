@@ -226,8 +226,10 @@ working correctly.
 
 The ARC-Curve2Flood workflow in FIMsim is co-authored by:
 
-- **Joseph Gutenson** ([@jlgutenson](https://github.com/jlgutenson)) — NenCarta; ARC-Curve2Flood workflow, settings and input datasets
-- **Ricky Rosas** (Brigham Young University) — NenCarta
+| Name | Affiliation | Email | Contribution |
+|---|---|---|---|
+| **Joseph Gutenson** ([@jlgutenson](https://github.com/jlgutenson)) | Follum Hydrologic Solutions | joseph@follumhydro.com | NenCarta; ARC-Curve2Flood workflow, settings and input datasets |
+| **Ricky Rosas** | Brigham Young University | lrr43@student.byu.edu | NenCarta |
 
 FIMsim runs ARC-Curve2Flood through [NenCarta](https://github.com/jlgutenson/nencarta),
 which drives [ARC](https://github.com/MikeFHS/automated-rating-curve) (rating curves)
