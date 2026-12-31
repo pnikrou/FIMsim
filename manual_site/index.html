@@ -1320,7 +1320,7 @@
             <tr>
               <td>6. Run</td>
               <td>Keep the default settings and click Run ARC-Curve2Flood.</td>
-              <td>Settings: Recommended (Kernel Weighted mapper; if NenCarta cannot finish an AOI, FIMsim reruns it with the Classic settings and says so in the log), Classic (no bathymetry) or FLDPLNpy. For NWM, FIMsim downloads the NWM return-period table (~126 MB) once and reuses it. The run can take several minutes per AOI.</td>
+              <td>Settings: FLDPLNpy (the ARC and Curve2Flood configuration of the NenCarta CONUS test case). The power-law box (<code>use_power_laws_for_bathymetry</code>, on by default) takes the channel depth from the drainage area; off, the channel is sized for the 2-year flow. For NWM, FIMsim downloads the NWM return-period table (~126 MB) once and reuses it. The run can take several minutes per AOI.</td>
             </tr>
           </tbody>
         </table>
@@ -1401,7 +1401,7 @@
             </tr>
             <tr>
               <td>nencarta.json</td>
-              <td>The NenCarta configuration FIMsim wrote and ran (plus <code>nencarta_fallback1.json</code> if an AOI was rerun with the classic settings).</td>
+              <td>The NenCarta configuration FIMsim wrote and ran.</td>
             </tr>
             <tr>
               <td>nencarta-output/&lt;AOI&gt;/ARC_InputFiles/</td>

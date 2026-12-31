@@ -399,13 +399,14 @@ finished*, telling you to click **Next step ▶**.
 
 ### Step 6 — Run
 
-Keep the default settings (**Recommended (Kernel Weighted)** in the *Settings* box at
-the top of the step) and click **Run ARC-Curve2Flood**. FIMsim passes the settings to
+Keep the default settings (**FLDPLNpy** in the *Settings* box at the top of the step,
+with the power-law box *Use bankfull depth regression coefficients* ticked) and click
+**Run ARC-Curve2Flood**. FIMsim passes the settings to
 NenCarta, which runs ARC and Curve2Flood; this takes several minutes. On the first NWM
 run FIMsim also downloads the NWM return-period table (~126 MB) once.
 
 **Expected:** the preview shows the flood extent along the Big Sioux River, about
-**8.4 km²** flooded on the 10 m output grid. The map is written to
+**36 km²** flooded on the 10 m output grid. The map is written to
 `nencarta-output/T2_04/FloodMap/` as `…_ARC_Flood_flow_20190919_1700.tif` (extent) and
 re-projected to the AOI's UTM zone as `FloodMaps/FIM_2019-09-19_1700.tif`. To also get
 a depth map, tick **Water-depth maps** under *Output Settings* before running.

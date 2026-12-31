@@ -275,7 +275,7 @@ def _failed_smoke() -> List[Tuple[str, str, str]]:
 
 
 def _old_arc() -> List[Tuple[str, str, str]]:
-    """ARC installed, but older than the commit FIMsim's recommended settings need.
+    """ARC installed, but older than the commit FIMsim's FLDPLNpy settings need.
 
     Before 67308c1 ARC never reads the bankfull power-law coefficients, so those
     settings silently do something else (see core.nencarta_run).
@@ -284,7 +284,7 @@ def _old_arc() -> List[Tuple[str, str, str]]:
     if arc_supports_power_laws() is False:
         return [("arc", "automated-rating-curve",
                  "ARC-Curve2Flood mode (installed ARC is older than 67308c1, "
-                 "which the recommended settings need)")]
+                 "which the FLDPLNpy settings need)")]
     return []
 
 

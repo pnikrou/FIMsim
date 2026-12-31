@@ -181,16 +181,12 @@ pinned to the authors' v2026.12.17 release (December 2026). If an older ARC or
 NenCarta is installed, `python -m core.deps` says so and `python -m core.deps --fix`
 replaces it.
 
-**ARC-Curve2Flood settings (Run step).** Three presets: *Recommended (Kernel
-Weighted)* (the default) - bank-based bathymetry, the stream network moved to the
-thalweg, streams burned into the DEM and a 5 km² stream threshold, with the Kernel
-Weighted mapper; *Classic (no bathymetry)*, FIMsim's earlier default; and *FLDPLNpy*,
-based on the ARC and Curve2Flood configuration of the NenCarta CONUS test case, with the
-FLDPLNpy mapper and the channel depth taken from the drainage-area power law
-(`use_power_laws_for_bathymetry`: depth = 0.27 · A^0.21, A = drainage area in km²) instead
-of the 2-year bankfull flow. If NenCarta cannot
-finish an AOI with the Recommended settings, FIMsim reruns that AOI with the Classic
-settings and says so in the log. A WhiteboxTools crash (an intermittent fault NenCarta
+**ARC-Curve2Flood settings (Run step).** One configuration, *FLDPLNpy*: the ARC and
+Curve2Flood configuration of the NenCarta CONUS test case, with the FLDPLNpy mapper. Its
+power-law box (`use_power_laws_for_bathymetry`, on by default) sets how deep ARC carves
+the river channel: on, depth = 0.27 · A^0.21 (A = drainage area in km²); off, deep enough
+for the 2-year flow (`rp2`) to fill the channel to its banks. On eight benchmark flood
+events the mean CSI was 0.59 with the power law on and 0.43 with it off. A WhiteboxTools crash (an intermittent fault NenCarta
 itself documents) is retried up to three times, and the thalweg step runs with
 `PYTHONHASHSEED=0` because its result otherwise changes from run to run.
 

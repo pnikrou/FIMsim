@@ -632,7 +632,7 @@ def _run_flood_mapping_once(watersheds: List[Dict], serial: bool = True, num_wor
         hint = ""
         if reported.startswith("KeyError: ''"):
             hint = ("(A known fault of ARC 67308c1 and newer with 'Disable "
-                    "bathymetry' on some sites; the recommended settings avoid it.)\n")
+                    "bathymetry' on some sites; the FLDPLNpy settings avoid it.)\n")
         raise NenCartaError(
             f"NenCarta reported an error and did not finish: {reported}\n{hint}"
             "See the [nencarta] lines above.")

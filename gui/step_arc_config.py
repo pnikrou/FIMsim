@@ -44,9 +44,8 @@ _MAPPERS = [
 ]
 
 
-# NenCarta settings shared by the Recommended and FLDPLNpy presets (from the
-# NenCarta authors).  "bathy_args" and "extra" have no widget here: they travel
-# with the preset.
+# NenCarta settings the FLDPLNpy preset builds on (from the NenCarta authors).
+# "bathy_args" and "extra" have no widget here: they travel with the preset.
 _BASE_SETTINGS = {
     "find_banks_based_on_landcover": False,
     "bathy_use_banks": True,
@@ -69,34 +68,12 @@ _BASE_SETTINGS = {
     },
 }
 
-# What FIMsim ran until Nov 2026 (benchmarked Sep 2026): bathymetry switched off.
-_CLASSIC_SETTINGS = {
-    "mapper": "Curve2Flood-Kernel Weighted",
-    "find_banks_based_on_landcover": True,
-    "bathy_use_banks": False,
-    "disable_bathymetry": True,
-    "use_power_laws_for_bathymetry": False,
-    "coefficient_depth": 0.27, "exponent_depth": 0.21,
-    "coefficient_width": 2.44, "exponent_width": 0.34,
-    "clean_dem": False,
-    "make_depth_maps": True, "make_wse_maps": False, "make_velocity_maps": False,
-    "bathy_args": None, "extra": None,
-}
-
-# The first entry is the default.  Custom is only ever a state (a preset the user
-# then edited), never something to apply.
-_PRESET_RECOMMENDED = "Recommended (Kernel Weighted)"
-_PRESET_CLASSIC = "Classic (no bathymetry)"
+# FLDPLNpy is the only preset.  Its power-law box can be switched on or off and
+# it is still FLDPLNpy; any other edit makes the settings Custom.  Custom is only
+# ever a state, never something to apply.
 _PRESET_FLDPLN = "FLDPLNpy"
 _PRESET_CUSTOM = "Custom"
 _PRESETS = {
-    # "fallbacks": override dicts tried in order when NenCarta cannot finish with
-    # these settings (see core.arc_orchestrate._run_fallbacks).
-    _PRESET_RECOMMENDED: {
-        **_BASE_SETTINGS, "mapper": "Curve2Flood-Kernel Weighted",
-        "fallbacks": [{"label": "the Classic settings", **_CLASSIC_SETTINGS}],
-    },
-    _PRESET_CLASSIC: dict(_CLASSIC_SETTINGS),
     _PRESET_FLDPLN: {
         **_BASE_SETTINGS,
         "mapper": "Curve2Flood-FLDPLNpy",
@@ -191,7 +168,7 @@ class ArcRunConfigPanel(QWidget):
         self._fallbacks = []      # settings to retry with if NenCarta cannot finish
         self._find_banks_based_on_landcover = _BASE_SETTINGS["find_banks_based_on_landcover"]
         self._bathy_use_banks = _BASE_SETTINGS["bathy_use_banks"]
-        self._baselines = {}      # what each preset's config looks like once applied
+        self._baselines = []      # (preset, config) pairs: what each preset looks like once applied
         self._applying = True     # no edits until construction is done
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -208,17 +185,13 @@ class ArcRunConfigPanel(QWidget):
         self._preset.addItems([*_PRESETS, _PRESET_CUSTOM])
         self._preset.setFixedWidth(300)
         self._preset.setToolTip(
-            "Recommended: bank-based bathymetry, the stream network moved to "
-            "the thalweg, streams burned into the DEM and a 5 km² stream "
-            "threshold, with the Kernel Weighted mapper. If NenCarta cannot "
-            "finish an AOI with these settings, FIMsim reruns it with the "
-            "Classic settings and says so in the log.\n\n"
-            "Classic: bathymetry switched off (FIMsim's earlier default).\n\n"
             "FLDPLNpy: based on the ARC and Curve2Flood configuration of the "
             "NenCarta CONUS test case, with the FLDPLNpy mapper - depth-varying "
             "roughness, subcell channels, standard-step and valley sections "
-            "and a 0.25 km² stream threshold - with the channel depth taken "
-            "from the drainage-area power law (0.27 · A^0.21).\n\n"
+            "and a 0.25 km² stream threshold.\n\n"
+            "The power-law box below sets the channel depth: on (default), "
+            "from the drainage-area power law (0.27 · A^0.21); off, deep enough "
+            "for the 2-year flow (rp2). Either way the settings stay FLDPLNpy.\n\n"
             "The DEM, streamflow and event date always come from the earlier steps.")
         self._preset.activated.connect(self._on_preset_chosen)
         preset_row.addWidget(self._preset)
@@ -238,10 +211,11 @@ class ArcRunConfigPanel(QWidget):
         self._mapper.addItems(_MAPPERS)
         self._mapper.setFixedWidth(300)
         self._mapper.setToolTip(
-            "Curve2Flood's flood-spreading algorithm. Kernel Weighted is the "
-            "default; FLDPLNpy mimics the Kansas FLDPLN model; Multi-Point "
-            "Interpolation interpolates the water surface between stream "
-            "points.")
+            "Curve2Flood's flood-spreading algorithm. FLDPLNpy (used by the "
+            "FLDPLNpy settings) mimics the Kansas FLDPLN model; Kernel Weighted "
+            "spreads each stream cell's water level to the cells around it; "
+            "Multi-Point Interpolation interpolates the water surface between "
+            "stream points.")
         self._mapper.currentIndexChanged.connect(
             lambda *_: self.config_changed.emit())
         mp_row.addWidget(self._mapper)
@@ -279,10 +253,13 @@ class ArcRunConfigPanel(QWidget):
             "Use bankfull depth regression coefficients  (use_power_laws_for_bathymetry)")
         self._power_laws.setChecked(False)
         self._power_laws.setToolTip(
-            "Estimate the channel-forming (bankfull) depth from a "
-            "regionalized hydraulic-geometry power law instead of NenCarta's "
-            "own bank-elevation search. Defaults are Table 7 of Bieger et al. "
-            "(2015), JAWRA.\n\n"
+            "How deep ARC carves the river channel into the DEM (only this "
+            "step uses it).\n\n"
+            "On: the bankfull depth comes from a regionalized hydraulic-geometry "
+            "power law, depth = coefficient_depth · A^exponent_depth (A = drainage "
+            "area, km²). Defaults are Table 7 of Bieger et al. (2015), JAWRA.\n"
+            "Off: ARC makes the channel deep enough for the flow in "
+            "'Flow for the bathymetry' (rp2, the 2-year flow) to fill it to the banks.\n\n"
             "Needs ARC 67308c1 (Sep 2026) or newer: earlier ARC versions "
             "ignore these coefficients.")
         self._power_laws.toggled.connect(self._on_bathy_toggled)
@@ -321,7 +298,7 @@ class ArcRunConfigPanel(QWidget):
             "Disable bathymetry entirely  (disable_bathymetry)")
         self._disable_bathy.setChecked(True)
         self._disable_bathy.setToolTip(
-            "Turn off bathymetry estimation altogether (the Classic setting). "
+            "Turn off bathymetry estimation altogether. "
             "When checked it overrides the bank and power-law options.")
         self._disable_bathy.toggled.connect(self._on_bathy_toggled)
         input_layout.addWidget(self._disable_bathy)
@@ -440,12 +417,15 @@ class ArcRunConfigPanel(QWidget):
         note.setStyleSheet("color:#718096; font-size:11px;")
         layout.addWidget(note)
 
-        # Record what each preset looks like applied, so a later edit (or a loaded
-        # project) can be matched back to it; then start on the recommended one.
+        # Record what each preset looks like applied - with its power-law box on
+        # and off - so a later edit (or a loaded project) can be matched back to
+        # it; then start on FLDPLNpy.
         for name in _PRESETS:
             self._apply_named(name)
-            self._baselines[name] = self._plain(self.get_config())
-        self._apply_named(_PRESET_RECOMMENDED)
+            self._baselines.append((name, self._plain(self.get_config())))
+            self._power_laws.setChecked(not self._power_laws.isChecked())
+            self._baselines.append((name, self._plain(self.get_config())))
+        self._apply_named(_PRESET_FLDPLN)
         self._applying = False
 
     def _on_bathy_toggled(self, *_):
@@ -474,7 +454,7 @@ class ArcRunConfigPanel(QWidget):
         if self._applying or not self._baselines:
             return
         now = self._plain(self.get_config())
-        for name, base in self._baselines.items():
+        for name, base in self._baselines:
             if now == base:
                 self._preset.setCurrentText(name)
                 return
@@ -616,10 +596,10 @@ class ArcRunConfigPanel(QWidget):
         self._on_bathy_toggled()
 
     def reset(self):
-        """Back to the just-opened state: the recommended settings.  (A dedicated
+        """Back to the just-opened state: the FLDPLNpy settings.  (A dedicated
         method rather than set_config() with a sparse dict - see the LISFLOOD/
         TRITON config panels' reset() for why.)"""
-        self._apply_named(_PRESET_RECOMMENDED)
+        self._apply_named(_PRESET_FLDPLN)
 
 
 # ── Per-AOI card (mirrors AOIDEMCard chrome) ──────────────────────────────────
