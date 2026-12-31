@@ -185,7 +185,10 @@ replaces it.
 Weighted)* (the default) - bank-based bathymetry, the stream network moved to the
 thalweg, streams burned into the DEM and a 5 km² stream threshold, with the Kernel
 Weighted mapper; *Classic (no bathymetry)*, FIMsim's earlier default; and *FLDPLNpy*,
-the NenCarta authors' full configuration with the FLDPLNpy mapper. If NenCarta cannot
+based on the ARC and Curve2Flood configuration of the NenCarta CONUS test case, with the
+FLDPLNpy mapper and the channel depth taken from the drainage-area power law
+(`use_power_laws_for_bathymetry`: depth = 0.27 · A^0.21, A = drainage area in km²) instead
+of the 2-year bankfull flow. If NenCarta cannot
 finish an AOI with the Recommended settings, FIMsim reruns that AOI with the Classic
 settings and says so in the log. A WhiteboxTools crash (an intermittent fault NenCarta
 itself documents) is retried up to three times, and the thalweg step runs with
